@@ -33,6 +33,7 @@ interface ShopContextType {
   addToWishlist: (item: { id: string; sku: string; name: string; price: number; image_url: string }) => void;
   removeFromWishlist: (id: string) => void;
   clearWishlist: () => void;
+  clearCart: () => void;
   cartCount: number;
   cartSubtotal: number;
   wishlistCount: number;
@@ -166,6 +167,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearWishlist = () => setWishlist([]);
+  const clearCart = () => setCart([]);
 
   const cartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
   const cartSubtotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
@@ -184,6 +186,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         addToWishlist,
         removeFromWishlist,
         clearWishlist,
+        clearCart,
         cartCount,
         cartSubtotal,
         wishlistCount,
