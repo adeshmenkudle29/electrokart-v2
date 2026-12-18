@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { ChevronRight, MessageSquare, Flame, CheckCircle, ArrowRight } from "lucide-react";
-import Navbar from "@/components/Navbar";
+
 import Footer from "@/components/Footer";
 
 export default function ForumPage() {
@@ -16,7 +16,7 @@ export default function ForumPage() {
 
   return (
     <main className="min-h-screen bg-[#f8f9fa] flex flex-col justify-between font-sans">
-      <Navbar />
+      
 
       <div className="max-w-[1440px] mx-auto px-6 sm:px-12 py-8 flex-1 w-full">
         <div className="flex items-center gap-1.5 text-xs text-gray-500 mb-6">

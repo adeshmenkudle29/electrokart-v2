@@ -2,689 +2,510 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { useRouter, usePathname } from "next/navigation";
-import { 
-  Menu, Search, Shuffle, Package, MapPin, 
-  User, Heart, ShoppingBag, ChevronDown, ChevronRight, Phone, X, ShoppingCart 
+import { useRouter } from "next/navigation";
+import {
+  Search,
+  ShoppingCart,
+  Heart,
+  User,
+  Menu,
+  X,
+  Phone,
+  GitCompare,
+  Package,
+  MapPin,
+  ChevronDown,
 } from "lucide-react";
 import { useShop } from "@/context/ShopContext";
-import { INITIAL_PRODUCTS, ProductItem } from "@/lib/catalogData";
-
-interface SubChild {
-  name: string;
-  href: string;
-}
-
-interface SubCategory {
-  name: string;
-  href: string;
-  children?: SubChild[];
-}
-
-interface MainCategory {
-  id: string;
-  name: string;
-  slug: string;
-  subcategories: SubCategory[];
-}
-
-const megaMenuCatalog: MainCategory[] = [
-  {
-    id: "smartelex",
-    name: "SmartElex",
-    slug: "smartelex",
-    subcategories: [
-      {
-        name: "SmartElex Sensor Modules",
-        href: "/shop?cat=sensors",
-        children: [
-          { name: "PIR Motion Sensor Module", href: "/shop?cat=sensors" },
-          { name: "SmartElex Environmental Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Capacitive Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Current Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Distance Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex FlexForce Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Imaging Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex IR Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Movement Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex RFID Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Line Tracking Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex Air Quality Sensors", href: "/shop?cat=sensors" },
-          { name: "SmartElex IMU Sensors", href: "/shop?cat=sensors" },
-        ]
-      },
-      { name: "SmartElex Development Board", href: "/shop?cat=development-boards" },
-      { name: "SmartElex Programmer Modules", href: "/shop?cat=development-boards" },
-      { 
-        name: "SmartElex Motor Drivers", 
-        href: "/shop?cat=motors-drivers",
-        children: [
-          { name: "SmartElex Dual DC Motor Driver", href: "/shop?cat=motors-drivers" },
-          { name: "SmartElex Stepper Motor Driver", href: "/shop?cat=motors-drivers" },
-          { name: "SmartElex 15D High Current Driver", href: "/shop?cat=motors-drivers" },
-        ]
-      },
-      { name: "SmartElex Arduino Compatible Kits", href: "/shop?cat=diy-maker-kits" },
-      { name: "SmartElex Audio Modules", href: "/shop?cat=electronic-modules-displays" },
-      { 
-        name: "SmartElex Display Modules", 
-        href: "/shop?cat=electronic-modules-displays",
-        children: [
-          { name: "SmartElex OLED 0.96 Display", href: "/shop?cat=electronic-modules-displays" },
-          { name: "SmartElex 16x2 LCD I2C", href: "/shop?cat=electronic-modules-displays" },
-          { name: "SmartElex TFT Touchscreen", href: "/shop?cat=electronic-modules-displays" },
-        ]
-      },
-      { name: "SmartElex Power Modules", href: "/shop?cat=batteries-power" },
-      { name: "SmartElex RTC (Real time Clock) Module", href: "/shop?cat=sensors" },
-      { name: "SmartElex Sensor Kits", href: "/shop?cat=diy-maker-kits" },
-      { name: "SmartElex Signal Generator Modules", href: "/shop?cat=electronic-components" },
-      { name: "SmartElex Logic Level Converter Modules", href: "/shop?cat=electronic-components" },
-      { name: "SmartElex Connector Modules", href: "/shop?cat=electronic-components" },
-      { name: "SmartElex IOT and Wireless", href: "/shop?cat=iot-wireless" },
-    ]
-  },
-  {
-    id: "simplifly",
-    name: "SimpliFly",
-    slug: "simplifly",
-    subcategories: [
-      { name: "SimpliFly Drone Frames", href: "/shop?cat=drone-parts" },
-      { name: "SimpliFly Flight Controllers", href: "/shop?cat=drone-parts" },
-      { name: "SimpliFly FPV Cameras", href: "/shop?cat=drone-parts" },
-      { name: "SimpliFly RC Transmitters", href: "/shop?cat=drone-parts" },
-      { name: "SimpliFly ESC Speed Controllers", href: "/shop?cat=drone-parts" },
-    ]
-  },
-  {
-    id: "electronic-components",
-    name: "Electronic Components",
-    slug: "electronic-components",
-    subcategories: [
-      { name: "Integrated Circuits (IC)", href: "/shop?cat=electronic-components" },
-      { name: "Resistors & Potentiometers", href: "/shop?cat=electronic-components" },
-      { name: "Capacitors (Electrolytic & Ceramic)", href: "/shop?cat=electronic-components" },
-      { name: "Diodes & Zener Diodes", href: "/shop?cat=electronic-components" },
-      { name: "Transistors & MOSFETs", href: "/shop?cat=electronic-components" },
-      { name: "Relays & Optocouplers", href: "/shop?cat=electronic-components" },
-      { name: "Switches & Pushbuttons", href: "/shop?cat=electronic-components" },
-    ]
-  },
-  {
-    id: "3d-printers",
-    name: "3D Printers and Parts",
-    slug: "3d-printers-parts",
-    subcategories: [
-      { name: "3D Printer Filaments (PLA / ABS / PETG)", href: "/shop?cat=3d-printers-parts" },
-      { name: "Extruder Nozzles & Hotends", href: "/shop?cat=3d-printers-parts" },
-      { name: "PEI Magnetic Heated Beds", href: "/shop?cat=3d-printers-parts" },
-      { name: "Stepper Motors for 3D Printers", href: "/shop?cat=motors-drivers" },
-      { name: "Resin 3D Printers & Wash Stations", href: "/shop?cat=3d-printers-parts" },
-    ]
-  },
-  {
-    id: "drone-parts",
-    name: "Drone Parts",
-    slug: "drone-parts",
-    subcategories: [
-      { name: "Brushless BLDC Motors (1000KV - 2400KV)", href: "/shop?cat=drone-parts" },
-      { name: "Electronic Speed Controllers (ESC)", href: "/shop?cat=drone-parts" },
-      { name: "Propellers (1045, 5045, Carbon Fiber)", href: "/shop?cat=drone-parts" },
-      { name: "Quadcopter Frames (F450, QAV250)", href: "/shop?cat=drone-parts" },
-      { name: "Telemetry & Radio Systems", href: "/shop?cat=drone-parts" },
-    ]
-  },
-  {
-    id: "dev-boards",
-    name: "Development Boards",
-    slug: "development-boards",
-    subcategories: [
-      { 
-        name: "Arduino Boards & Shields", 
-        href: "/shop?cat=development-boards",
-        children: [
-          { name: "Arduino UNO R3 / R4", href: "/shop?cat=development-boards" },
-          { name: "Arduino Mega 2560", href: "/shop?cat=development-boards" },
-          { name: "Arduino Nano V3 CH340", href: "/shop?cat=development-boards" },
-          { name: "Arduino Pro Mini", href: "/shop?cat=development-boards" },
-        ]
-      },
-      { name: "Raspberry Pi & Pi Pico", href: "/shop?cat=development-boards" },
-      { name: "ESP32 & NodeMCU IoT Boards", href: "/shop?cat=development-boards" },
-      { name: "STM32 ARM Cortex Boards", href: "/shop?cat=development-boards" },
-    ]
-  },
-  {
-    id: "batteries",
-    name: "Batteries, Power Supply and Accessories",
-    slug: "batteries-power",
-    subcategories: [
-      { name: "18650 Li-ion Cells", href: "/shop?cat=batteries-power" },
-      { name: "LiPo Battery Packs (2S, 3S, 4S)", href: "/shop?cat=batteries-power" },
-      { name: "Battery Management System (BMS)", href: "/shop?cat=batteries-power" },
-      { name: "Variable DC Bench Power Supply", href: "/shop?cat=batteries-power" },
-      { name: "Li-ion Smart Chargers & Balancers", href: "/shop?cat=batteries-power" },
-    ]
-  },
-  {
-    id: "sensors",
-    name: "Sensors",
-    slug: "sensors",
-    subcategories: [
-      { name: "Ultrasonic Distance Sensors (HC-SR04)", href: "/shop?cat=sensors" },
-      { name: "Temperature & Humidity Sensors (DHT11/22)", href: "/shop?cat=sensors" },
-      { name: "PIR & Infrared Obstacle Sensors", href: "/shop?cat=sensors" },
-      { name: "Gas, Smoke & Air Quality Sensors (MQ Series)", href: "/shop?cat=sensors" },
-      { name: "Gyroscope & Accelerometers (MPU6050)", href: "/shop?cat=sensors" },
-    ]
-  },
-  {
-    id: "motors",
-    name: "Motors | Drivers | Pumps | Actuators",
-    slug: "motors-drivers",
-    subcategories: [
-      { name: "Micro Servo Motors (SG90 / MG995)", href: "/shop?cat=motors-drivers" },
-      { name: "NEMA 17 & 23 Stepper Motors", href: "/shop?cat=motors-drivers" },
-      { name: "L298N & Motor Driver Shields", href: "/shop?cat=motors-drivers" },
-      { name: "DC Geared Motors (100 RPM - 1000 RPM)", href: "/shop?cat=motors-drivers" },
-      { name: "Mini Submersible 5V Water Pumps", href: "/shop?cat=motors-drivers" },
-    ]
-  },
-  {
-    id: "iot",
-    name: "IoT and Wireless Modules",
-    slug: "iot-wireless",
-    subcategories: [
-      { name: "ESP32 Wi-Fi + BLE Modules", href: "/shop?cat=iot-wireless" },
-      { name: "NRF24L01 2.4GHz RF Modules", href: "/shop?cat=iot-wireless" },
-      { name: "HC-05 & BLE Bluetooth Modules", href: "/shop?cat=iot-wireless" },
-      { name: "LoRa 433MHz / 868MHz Modules", href: "/shop?cat=iot-wireless" },
-      { name: "GPS & GSM / GPRS Modules", href: "/shop?cat=iot-wireless" },
-    ]
-  },
-  {
-    id: "displays",
-    name: "Electronic Modules and Displays",
-    slug: "electronic-modules-displays",
-    subcategories: [
-      { name: "0.96 inch I2C OLED Displays", href: "/shop?cat=electronic-modules-displays" },
-      { name: "16x2 / 20x4 LCD with I2C Backpack", href: "/shop?cat=electronic-modules-displays" },
-      { name: "Nextion HMI Touchscreen Displays", href: "/shop?cat=electronic-modules-displays" },
-      { name: "7-Segment & Matrix LED Displays", href: "/shop?cat=electronic-modules-displays" },
-    ]
-  },
-  {
-    id: "mechanical",
-    name: "Mechanical Parts, Measurement & Workbench Tools",
-    slug: "mechanical-parts",
-    subcategories: [
-      { name: "T8 Lead Screws & Linear Rods", href: "/shop?cat=mechanical-parts" },
-      { name: "Digital Multimeters & Clamp Meters", href: "/shop?cat=mechanical-parts" },
-      { name: "Soldering Irons & Workstations", href: "/shop?cat=mechanical-parts" },
-      { name: "Timing Belts & GT2 Pulleys", href: "/shop?cat=mechanical-parts" },
-    ]
-  },
-  {
-    id: "diy-kits",
-    name: "DIY and Maker Kits",
-    slug: "diy-maker-kits",
-    subcategories: [
-      { name: "Complete Arduino Beginner Kits", href: "/shop?cat=diy-maker-kits" },
-      { name: "4-DOF Robotic Arm Kits", href: "/shop?cat=diy-maker-kits" },
-      { name: "Smart Weather Station Kits", href: "/shop?cat=diy-maker-kits" },
-      { name: "Obstacle Avoiding Robot Car Kits", href: "/shop?cat=diy-maker-kits" },
-    ]
-  },
-  {
-    id: "ev-parts",
-    name: "Electric Vehicle Parts",
-    slug: "ev-parts",
-    subcategories: [
-      { name: "BLDC Hub Motors for E-Bikes", href: "/shop?cat=ev-parts" },
-      { name: "E-Bike Twist Throttles & Key Switches", href: "/shop?cat=ev-parts" },
-      { name: "High-Power EV Motor Controllers", href: "/shop?cat=ev-parts" },
-    ]
-  },
-  {
-    id: "prototyping",
-    name: "Prototyping Services",
-    slug: "prototyping-services",
-    subcategories: [
-      { name: "Online PCB Fabrication Quote", href: "/shop?cat=pcb-service" },
-      { name: "Online 3D Printing Service", href: "/shop?cat=3d-printing" },
-      { name: "Laser Cutting Service", href: "/shop?cat=laser-cutting" },
-    ]
-  },
-  {
-    id: "refurbished",
-    name: "Refurbished and Partial Working",
-    slug: "refurbished",
-    subcategories: [
-      { name: "Refurbished 3D Printers", href: "/shop?cat=3d-printers-parts" },
-      { name: "Discounted Tested Dev Boards", href: "/shop?cat=development-boards" },
-    ]
-  }
-];
+import { searchCatalogProducts } from "@/lib/searchProducts";
+import type { ProductItem } from "@/lib/supabase";
 
 export default function Navbar() {
   const router = useRouter();
-  const pathname = usePathname();
-  const { wishlistCount, cartCount, cartSubtotal, setIsCartOpen, addToCart } = useShop();
+  const { cart, cartSubtotal, addToCart, setIsCartOpen } = useShop();
 
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<MainCategory>(megaMenuCatalog[0]);
-  const [activeSubcategory, setActiveSubcategory] = useState<SubCategory | null>(
-    megaMenuCatalog[0].subcategories[0]
-  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [results, setResults] = useState<ProductItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
 
-  // Search & Live Autocomplete State
-  const [query, setQuery] = useState("");
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [catalog, setCatalog] = useState<ProductItem[]>(INITIAL_PRODUCTS);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  // Sync any custom admin-added products from localStorage
+  const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  // Debounced search against Supabase + localStorage + fallback products
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("electrokart_catalog_v2");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > INITIAL_PRODUCTS.length) {
-          setCatalog(parsed);
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setResults([]);
+      setSearching(false);
+      return;
+    }
+
+    let active = true;
+    setSearching(true);
+    setShowDropdown(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const matches = await searchCatalogProducts(trimmed);
+        if (active) {
+          setResults(matches);
+        }
+      } catch (_) {
+        if (active) {
+          setResults([]);
+        }
+      } finally {
+        if (active) {
+          setSearching(false);
         }
       }
-    } catch (_) {}
-  }, []);
+    }, 180);
 
-  // Close suggestions dropdown when clicking outside
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  // Close search dropdown on outside click
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleOutsideClick = (e: MouseEvent) => {
       if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(event.target as Node)
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(e.target as Node)
       ) {
-        setShowSuggestions(false);
+        setShowDropdown(false);
       }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  // Filter live suggestions based on user query
-  const trimmedQuery = query.trim().toLowerCase();
-  const matchingProducts = trimmedQuery
-    ? catalog.filter(
-        (p) =>
-          p.name.toLowerCase().includes(trimmedQuery) ||
-          p.sku.toLowerCase().includes(trimmedQuery) ||
-          p.categoryName.toLowerCase().includes(trimmedQuery) ||
-          p.description.toLowerCase().includes(trimmedQuery)
-      )
-    : [];
-
-  const suggestedProducts = matchingProducts.slice(0, 6);
-
-  const handleSearch = (e: React.FormEvent) => {
+  const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setShowSuggestions(false);
-    if (query.trim()) {
-      router.push(`/shop?q=${encodeURIComponent(query.trim())}`);
-    } else {
-      router.push("/shop");
-    }
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+    setShowDropdown(false);
+    router.push(`/shop?search=${encodeURIComponent(trimmed)}`);
   };
 
-  const navLinks = [
-    { label: "Home", href: "/" },
-    { label: "Shop", href: "/shop" },
-    { label: "Forum", href: "/forum" },
-    { label: "Bulk Enquiry", href: "/bulk-enquiry" },
-    { label: "New Arrivals", href: "/new-arrivals" },
-    { label: "Blogs", href: "/blogs" },
-  ];
+  const handleAddFromSearch = (
+    e: React.MouseEvent,
+    item: ProductItem
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    addToCart({
+      id: item.id,
+      sku: item.sku,
+      name: item.name,
+      price: item.price,
+      image_url: item.images?.[0] || "",
+    });
+    setIsCartOpen(true);
+  };
 
   return (
-    <header className="w-full bg-white font-sans shadow-xs relative z-50">
-      {/* 1. Top Utility Strip */}
-      <div className="border-b border-gray-100 text-[11px] text-gray-600 py-1.5 px-6 sm:px-10">
-        <div className="max-w-[1440px] mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
+    <header className="sticky top-0 z-40 bg-white border-b border-gray-200 font-sans">
+      {/* 1. Top Support & Social Links Strip */}
+      <div className="bg-white border-b border-gray-100 px-4 sm:px-8 py-1.5 text-[11px] text-gray-600">
+        <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             <Phone className="w-3.5 h-3.5 text-gray-700" />
-            <span className="font-bold text-gray-900">1800 266 6123</span>
-            <span className="text-gray-400">Customer Support</span>
+            <strong className="text-gray-900">1800 266 6123</strong>
+            <span className="text-gray-500">Customer Support</span>
           </div>
-          <div className="hidden md:flex items-center space-x-3 text-gray-500 text-[11px]">
-            <span>Facebook</span>•<span>X</span>•<span>LinkedIn</span>•<span>Instagram</span>•<span>YouTube</span>
+
+          <div className="hidden sm:flex items-center gap-3 text-gray-500 font-medium">
+            <a
+              href="https://www.facebook.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#24007a] transition"
+            >
+              Facebook
+            </a>
+            <span className="text-gray-300">•</span>
+            <a
+              href="https://x.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#24007a] transition"
+            >
+              X
+            </a>
+            <span className="text-gray-300">•</span>
+            <a
+              href="https://www.linkedin.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#24007a] transition"
+            >
+              LinkedIn
+            </a>
+            <span className="text-gray-300">•</span>
+
+            {/* Working Instagram Link with Logo */}
+            <a
+              href="https://www.instagram.com/eletro.kart"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-gray-700 hover:text-[#E1306C] font-semibold transition"
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+              </svg>
+              <span>Instagram</span>
+            </a>
+
+            <span className="text-gray-300">•</span>
+
+            {/* Working YouTube Link with Logo */}
+            <a
+              href="https://www.youtube.com/@electrokart"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-gray-700 hover:text-[#FF0000] font-semibold transition"
+            >
+              <svg
+                className="w-4 h-4 text-[#FF0000]"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
+                <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+              </svg>
+              <span>YouTube</span>
+            </a>
           </div>
         </div>
       </div>
 
-      {/* 2. Main Search & Brand Bar */}
-      <div className="max-w-[1440px] mx-auto px-6 sm:px-10 py-3 flex items-center justify-between gap-6">
+      {/* 2. Main Header Row */}
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-8 py-3 flex items-center justify-between gap-4">
+        {/* Brand Logo */}
         <Link href="/" className="flex items-center gap-2 shrink-0">
           <div className="w-9 h-9 rounded-lg bg-[#24007a] flex items-center justify-center text-[#ff6600] font-black text-lg">
             ⚡
           </div>
-          <span className="text-2xl font-black text-[#ff6600]">
-            ELECTRO<span className="text-[#24007a]">KART</span><span className="text-xs text-[#24007a]">.IN</span>
+          <span className="text-xl sm:text-2xl font-black tracking-tight text-[#ff6600]">
+            ELECTRO<span className="text-[#24007a]">KART</span>
+            <span className="text-xs font-extrabold text-[#24007a]"></span>
           </span>
         </Link>
 
-        {/* Search Input + Live Autocomplete Dropdown */}
-        <div ref={searchContainerRef} className="flex-1 max-w-xl relative">
+        {/* Orange-Bordered Pill Search Bar + Live Dropdown with Add to Cart */}
+        <div ref={searchBoxRef} className="relative flex-1 max-w-2xl">
           <form
-            onSubmit={handleSearch}
-            className="flex items-center border border-gray-300 rounded-full pl-4 pr-1 py-1 bg-white focus-within:border-[#ff6600] transition"
+            onSubmit={handleSearchSubmit}
+            className="flex items-center border border-[#ff6600] rounded-full overflow-hidden bg-white px-1 py-1 focus-within:ring-2 focus-within:ring-orange-200 transition"
           >
-            <Search className="w-4 h-4 text-gray-400 mr-2 shrink-0" />
+            <Search className="w-4 h-4 text-gray-400 ml-3 shrink-0" />
             <input
               type="text"
-              value={query}
-              onFocus={() => setShowSuggestions(true)}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setShowSuggestions(true);
+              value={searchQuery}
+              onFocus={() => {
+                if (searchQuery.trim()) setShowDropdown(true);
               }}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search servo motor 9g, ESP32, Arduino UNO, Drone parts..."
-              className="w-full text-xs text-gray-700 outline-none"
+              className="w-full px-3 py-1.5 text-xs sm:text-sm outline-none text-gray-800 bg-transparent"
             />
-            {query && (
+            {searchQuery && (
               <button
                 type="button"
                 onClick={() => {
-                  setQuery("");
-                  setShowSuggestions(false);
+                  setSearchQuery("");
+                  setResults([]);
+                  setShowDropdown(false);
                 }}
                 aria-label="Clear search"
-                className="text-gray-400 hover:text-gray-600 mr-2"
+                className="px-2 text-gray-400 hover:text-gray-700"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
             <button
               type="submit"
-              className="bg-[#24007a] text-white text-xs font-bold px-5 py-2 rounded-full hover:bg-[#ff6600] transition shrink-0"
+              className="bg-[#24007a] hover:bg-[#1a0059] text-white text-xs font-bold px-5 py-2 rounded-full transition shrink-0"
             >
               Search
             </button>
           </form>
 
-          {/* Instant Search Suggestions Panel */}
-          {showSuggestions && trimmedQuery.length > 0 && (
-            <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-gray-200 rounded-2xl shadow-2xl z-50 overflow-hidden">
-              {suggestedProducts.length === 0 ? (
-                <div className="p-5 text-center space-y-1.5">
-                  <p className="text-xs font-bold text-gray-800">
-                    No matching components found for "{query}"
+          {/* Search Results Dropdown */}
+          {showDropdown && searchQuery.trim() !== "" && (
+            <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 overflow-hidden">
+              {/* Dropdown Header */}
+              <div className="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between text-[11px] font-bold">
+                <span className="text-gray-500 uppercase tracking-wider">
+                  {searching
+                    ? "Searching..."
+                    : `Suggested Products (${results.length} Match${
+                        results.length === 1 ? "" : "es"
+                      })`}
+                </span>
+                {results.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSearchSubmit}
+                    className="text-[#ff6600] hover:underline uppercase"
+                  >
+                    View All Results &gt;
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-96 overflow-y-auto divide-y divide-gray-100">
+                {searching ? (
+                  <p className="p-4 text-xs text-gray-500">
+                    Searching products...
                   </p>
-                  <p className="text-[11px] text-gray-500">
-                    Try searching for ESP32, Arduino, Ultrasonic, Servo, Relay, or Breadboard.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-                    <span>
-                      Suggested Products ({matchingProducts.length} match{matchingProducts.length === 1 ? "" : "es"})
-                    </span>
-                    <Link
-                      href={`/shop?q=${encodeURIComponent(query.trim())}`}
-                      onClick={() => setShowSuggestions(false)}
-                      className="text-[#ff6600] hover:underline"
+                ) : results.length === 0 ? (
+                  <div className="p-5 text-center text-xs text-gray-500">
+                    <p className="font-bold text-gray-800">
+                      No matching components found for &ldquo;{searchQuery}&rdquo;
+                    </p>
+                    <p className="mt-1">
+                      Try searching for ESP32, Arduino, Ultrasonic, Servo, Relay,
+                      or Breadboard.
+                    </p>
+                  </div>
+                ) : (
+                  results.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-gray-50 transition"
                     >
-                      View All Results &gt;
-                    </Link>
-                  </div>
-
-                  <div className="divide-y divide-gray-100 max-h-80 overflow-y-auto">
-                    {suggestedProducts.map((item) => (
-                      <div
-                        key={item.id}
-                        className="p-3 hover:bg-orange-50/50 flex items-center justify-between gap-3 transition"
+                      <Link
+                        href={`/product/${item.slug}`}
+                        onClick={() => {
+                          setShowDropdown(false);
+                          setSearchQuery("");
+                        }}
+                        className="flex items-center gap-3 min-w-0 flex-1"
                       >
-                        <Link
-                          href={`/shop?q=${encodeURIComponent(item.sku)}`}
-                          onClick={() => {
-                            setQuery(item.name);
-                            setShowSuggestions(false);
-                          }}
-                          className="flex items-center gap-3 min-w-0 flex-1 group"
-                        >
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            className="w-11 h-11 object-contain border border-gray-200 rounded-lg bg-white p-1 shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-gray-900 truncate group-hover:text-[#ff6600] transition">
-                              {item.name}
-                            </p>
-                            <div className="flex items-center gap-2 text-[10px] text-gray-500 mt-0.5">
-                              <span className="font-mono text-gray-400">{item.sku}</span>
-                              <span>•</span>
-                              <span className="text-[#24007a] font-semibold truncate">
-                                {item.categoryName}
-                              </span>
-                            </div>
-                          </div>
-                        </Link>
-
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <div className="text-right">
-                            <span className="block text-xs font-black text-gray-900">
-                              ₹{item.price.toLocaleString("en-IN")}
+                        <img
+                          src={item.images?.[0]}
+                          alt={item.name}
+                          className="w-11 h-11 object-contain rounded-lg border border-gray-200 bg-white p-1 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-gray-900 truncate">
+                            {item.name}
+                          </p>
+                          <p className="text-[11px] text-gray-500 truncate">
+                            <span className="font-mono">{item.sku}</span> •{" "}
+                            <span className="text-[#24007a] font-semibold">
+                              {item.category}
                             </span>
-                            {item.original_price > item.price && (
-                              <span className="block text-[10px] text-gray-400 line-through">
-                                ₹{item.original_price.toLocaleString("en-IN")}
-                              </span>
-                            )}
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              addToCart({
-                                id: item.id,
-                                sku: item.sku,
-                                name: item.name,
-                                price: item.price,
-                                image_url: item.image_url,
-                              })
-                            }
-                            className="bg-[#ff6600] hover:bg-[#e65c00] text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition shadow-2xs"
-                          >
-                            <ShoppingCart className="w-3 h-3" />
-                            <span>Add</span>
-                          </button>
+                          </p>
                         </div>
+                      </Link>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-xs sm:text-sm font-black text-gray-900">
+                          ₹{item.price.toLocaleString("en-IN")}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={(e) => handleAddFromSearch(e, item)}
+                          className="bg-[#ff6600] hover:bg-[#e65c00] text-white text-xs font-bold px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 transition shadow-2xs"
+                        >
+                          <ShoppingCart className="w-3.5 h-3.5" />
+                          <span>Add</span>
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                </>
-              )}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
         </div>
 
-        {/* Utility Badges */}
-        <div className="flex items-center space-x-5 text-gray-700 text-xs font-medium">
-          <Link href="/compare" className="hidden lg:flex items-center gap-1 cursor-pointer hover:text-[#ff6600]"><Shuffle className="w-4 h-4" /> Compare</Link>
-          <Link href="/orders" className="hidden lg:flex items-center gap-1 cursor-pointer hover:text-[#ff6600]"><Package className="w-4 h-4" /> Orders</Link>
-          <Link href="/track" aria-label="Tracking"><MapPin className="w-4 h-4 cursor-pointer hover:text-[#ff6600]" /></Link>
-          <Link href="/account" aria-label="Account"><User className="w-4 h-4 cursor-pointer hover:text-[#ff6600]" /></Link>
-
-          {/* Wishlist Link & Counter */}
-          <Link href="/wishlist" className="relative cursor-pointer hover:text-[#ff6600]" title="Wishlist">
-            <Heart className="w-4 h-4" />
-            {wishlistCount > 0 && (
-              <span className="absolute -top-2 -right-2 bg-red-600 text-white text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
-                {wishlistCount}
-              </span>
-            )}
+        {/* Right Action Icons */}
+        <div className="flex items-center gap-3 sm:gap-4 shrink-0 text-xs">
+          <Link
+            href="/compare"
+            className="hidden md:flex items-center gap-1 text-gray-700 hover:text-[#24007a] font-semibold"
+          >
+            <GitCompare className="w-4 h-4" />
+            <span>Compare</span>
           </Link>
 
-          {/* Cart Trigger Drawer & Subtotal */}
-          <div
+          <Link
+            href="/orders"
+            className="hidden md:flex items-center gap-1 text-gray-700 hover:text-[#24007a] font-semibold"
+          >
+            <Package className="w-4 h-4" />
+            <span>Orders</span>
+          </Link>
+
+          <Link
+            href="/account"
+            aria-label="Address"
+            className="text-gray-700 hover:text-[#24007a]"
+          >
+            <MapPin className="w-4 h-4" />
+          </Link>
+
+          <Link
+            href="/login"
+            aria-label="Account"
+            className="text-gray-700 hover:text-[#24007a]"
+          >
+            <User className="w-4 h-4" />
+          </Link>
+
+          <Link
+            href="/wishlist"
+            aria-label="Wishlist"
+            className="relative text-gray-700 hover:text-[#24007a]"
+          >
+            <Heart className="w-4 h-4" />
+          </Link>
+
+          <button
+            type="button"
             onClick={() => setIsCartOpen(true)}
-            className="flex items-center gap-1.5 cursor-pointer group"
+            className="flex items-center gap-2 text-left group"
           >
             <div className="relative">
-              <ShoppingBag className="w-5 h-5 text-[#ff6600]" />
+              <ShoppingCart className="w-5 h-5 text-[#ff6600]" />
               {cartCount > 0 && (
-                <span className="absolute -top-2 -right-2 bg-[#24007a] text-white text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
+                <span className="absolute -top-2 -right-2 bg-[#24007a] text-white text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center">
                   {cartCount}
                 </span>
               )}
             </div>
-            <div className="hidden sm:flex flex-col text-[10px] leading-tight">
-              <span className="text-gray-400 font-normal">Subtotal:</span>
-              <span className="font-bold text-gray-900 group-hover:text-[#ff6600]">
+            <div className="hidden sm:block leading-tight">
+              <span className="block text-[10px] text-gray-400">Subtotal:</span>
+              <span className="block font-black text-gray-900">
                 ₹{cartSubtotal.toFixed(2)}
               </span>
             </div>
-          </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            aria-label="Toggle Menu"
+            className="lg:hidden p-1.5 rounded-lg border border-gray-200 text-gray-700"
+          >
+            {mobileMenuOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <Menu className="w-5 h-5" />
+            )}
+          </button>
         </div>
       </div>
 
-      {/* 3. Navigation Bar & Multi-Level Mega Menu */}
-      <div className="border-t border-b border-gray-200 bg-white">
-        <div className="max-w-[1440px] mx-auto px-6 sm:px-10 flex items-center justify-between text-xs font-semibold">
-          
-          <div className="flex items-center">
-            {/* All Categories Trigger */}
-            <div 
-              className="relative"
-              onMouseEnter={() => setMenuOpen(true)}
-            >
+      {/* 3. Navigation Links Row */}
+      <nav className="border-t border-gray-100 bg-white px-4 sm:px-8">
+        <div className="max-w-[1400px] mx-auto flex items-center justify-between py-2.5 text-xs font-bold text-gray-700">
+          <div className="flex items-center gap-5 overflow-x-auto">
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setMenuOpen(!menuOpen)}
-                className="flex items-center gap-2 py-3 pr-6 text-gray-900 hover:text-[#ff6600] transition font-bold"
+                onClick={() => setCategoriesOpen(!categoriesOpen)}
+                className="flex items-center gap-1.5 text-gray-900 hover:text-[#ff6600] whitespace-nowrap"
               >
                 <Menu className="w-4 h-4" />
                 <span>All Categories</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${menuOpen ? "rotate-180" : ""}`} />
+                <ChevronDown className="w-3.5 h-3.5" />
               </button>
 
-              {/* 3-Column Mega Menu Dropdown */}
-              {menuOpen && (
-                <div 
-                  className="absolute top-full left-0 bg-white shadow-2xl border border-gray-200 z-50 flex rounded-b-lg overflow-hidden animate-in fade-in duration-100"
-                  onMouseLeave={() => setMenuOpen(false)}
+              {categoriesOpen && (
+                <div
+                  onMouseLeave={() => setCategoriesOpen(false)}
+                  className="absolute left-0 top-full mt-2 w-60 bg-white border border-gray-200 rounded-xl shadow-lg py-2 z-50"
                 >
-                  {/* Column 1: Main Category List */}
-                  <div className="w-64 bg-white border-r border-gray-100 py-2 max-h-[500px] overflow-y-auto">
-                    {megaMenuCatalog.map((cat) => {
-                      const isCatActive = activeCategory.id === cat.id;
-                      return (
-                        <div
-                          key={cat.id}
-                          onMouseEnter={() => {
-                            setActiveCategory(cat);
-                            setActiveSubcategory(cat.subcategories[0] || null);
-                          }}
-                          className={`flex items-center justify-between px-4 py-2 cursor-pointer text-xs transition ${
-                            isCatActive
-                              ? "bg-orange-50 font-bold text-[#ff6600]"
-                              : "text-gray-700 hover:bg-gray-50 hover:text-gray-900"
-                          }`}
-                        >
-                          <span className="truncate">{cat.name}</span>
-                          <ChevronRight className={`w-3.5 h-3.5 ${isCatActive ? "text-[#ff6600]" : "text-gray-300"}`} />
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Column 2: Subcategories (Level 2) */}
-                  <div className="w-64 bg-[#fafafa] border-r border-gray-100 py-2 max-h-[500px] overflow-y-auto">
-                    {activeCategory.subcategories.map((sub, idx) => {
-                      const hasKids = sub.children && sub.children.length > 0;
-                      const isSubActive = activeSubcategory?.name === sub.name;
-                      return (
-                        <div
-                          key={idx}
-                          onMouseEnter={() => setActiveSubcategory(sub)}
-                          className={`flex items-center justify-between px-4 py-2 text-xs transition cursor-pointer ${
-                            isSubActive
-                              ? "bg-white font-bold text-[#ff6600]"
-                              : "text-gray-700 hover:bg-white hover:text-gray-900"
-                          }`}
-                        >
-                          <Link 
-                            href={sub.href} 
-                            onClick={() => setMenuOpen(false)} 
-                            className="truncate flex-1 hover:text-[#ff6600]"
-                          >
-                            {sub.name}
-                          </Link>
-                          {hasKids && (
-                            <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${isSubActive ? "text-[#ff6600]" : "text-gray-400"}`} />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Column 3: Deep Sub-Items (Level 3) */}
-                  {activeSubcategory && activeSubcategory.children && (
-                    <div className="w-72 bg-white py-2 max-h-[500px] overflow-y-auto border-t-2 border-[#24007a]">
-                      <div className="px-4 py-2 text-[11px] font-bold text-[#24007a] uppercase tracking-wider border-b border-gray-100 mb-1">
-                        {activeSubcategory.name}
-                      </div>
-                      {activeSubcategory.children.map((child, cIdx) => (
-                        <Link
-                          key={cIdx}
-                          href={child.href}
-                          onClick={() => setMenuOpen(false)}
-                          className="block px-4 py-2 text-xs text-gray-700 hover:bg-orange-50 hover:text-[#ff6600] transition"
-                        >
-                          {child.name}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-
+                  <Link
+                    href="/pcb-manufacturing"
+                    onClick={() => setCategoriesOpen(false)}
+                    className="block px-4 py-2 hover:bg-gray-50 text-gray-800"
+                  >
+                    PCB Manufacturing
+                  </Link>
+                  <Link
+                    href="/3d-printing"
+                    onClick={() => setCategoriesOpen(false)}
+                    className="block px-4 py-2 hover:bg-gray-50 text-gray-800"
+                  >
+                    3D Printing Service
+                  </Link>
+                  <Link
+                    href="/custom-battery-pack"
+                    onClick={() => setCategoriesOpen(false)}
+                    className="block px-4 py-2 hover:bg-gray-50 text-gray-800"
+                  >
+                    Custom Battery Pack
+                  </Link>
+                  <Link
+                    href="/shop"
+                    onClick={() => setCategoriesOpen(false)}
+                    className="block px-4 py-2 hover:bg-gray-50 text-gray-800"
+                  >
+                    All Components
+                  </Link>
                 </div>
               )}
             </div>
 
-            {/* Dynamic Active Nav Links */}
-            <nav className="hidden md:flex items-center space-x-6 text-gray-700 font-medium">
-              {navLinks.map((link) => {
-                const isActive =
-                  link.href === "/"
-                    ? pathname === "/"
-                    : pathname.startsWith(link.href);
-
-                return (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    className={`py-3 transition duration-150 ${
-                      isActive
-                        ? "text-[#ff6600] font-bold border-b-2 border-[#ff6600]"
-                        : "hover:text-[#ff6600]"
-                    }`}
-                  >
-                    {link.label}
-                  </Link>
-                );
-              })}
-            </nav>
+            <Link
+              href="/"
+              className="text-[#ff6600] border-b-2 border-[#ff6600] pb-1 whitespace-nowrap"
+            >
+              Home
+            </Link>
+            <Link href="/shop" className="hover:text-[#ff6600] whitespace-nowrap">
+              Shop
+            </Link>
+            <Link href="/forum" className="hover:text-[#ff6600] whitespace-nowrap">
+              Forum
+            </Link>
+            <Link
+              href="/bulk-enquiry"
+              className="hover:text-[#ff6600] whitespace-nowrap"
+            >
+              Bulk Enquiry
+            </Link>
+            <Link
+              href="/new-arrivals"
+              className="hover:text-[#ff6600] whitespace-nowrap"
+            >
+              New Arrivals
+            </Link>
+            <Link href="/blogs" className="hover:text-[#ff6600] whitespace-nowrap">
+              Blogs
+            </Link>
           </div>
 
           <Link
-            href="/bulk-enquiry"
-            className="hidden lg:flex items-center gap-1.5 font-bold text-gray-700 hover:text-[#ff6600] transition text-xs"
+            href="/admin/products"
+            className="hidden lg:inline-flex items-center gap-1.5 text-gray-800 hover:text-[#ff6600] whitespace-nowrap"
           >
-            <Package className="w-3.5 h-3.5" />
+            <Package className="w-4 h-4" />
             <span>Sell on ElectroKart</span>
           </Link>
-
         </div>
-      </div>
+      </nav>
     </header>
   );
 }

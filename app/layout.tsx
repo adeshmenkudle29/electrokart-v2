@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { ShopProvider } from "@/context/ShopContext";
 import CartDrawer from "@/components/CartDrawer";
+import Navbar from "@/components/Navbar";
+import Footer from "@/components/Footer";
 
 export const metadata: Metadata = {
-  title: "ElectroKart.in | Robotics & Electronics Store",
+  title: "ElectroKart | Robotics & Electronics Store",
   description: "India's fast-growing electronics hardware store for makers and industries.",
 };
 
@@ -15,9 +17,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="antialiased">
+      <body className="antialiased min-h-screen flex flex-col">
         <ShopProvider>
-          {children}
+          <Navbar />
+          <main className="flex-1">{children}</main>
+          <Footer />
           <CartDrawer />
         </ShopProvider>
       </body>

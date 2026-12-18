@@ -2,157 +2,201 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { Cpu, Printer, Scissors, BatteryCharging, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  Cpu,
+  Box,
+  Scissors,
+  BatteryCharging,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 
-export interface HeroSlide {
-  id: string;
-  badge: string;
-  title: string;
-  description: string;
-  buttonText: string;
-  buttonLink: string;
-  bgGradient: string;
-}
-
-const DEFAULT_SLIDES: HeroSlide[] = [
+const SERVICES = [
   {
-    id: "slide-1",
-    badge: "NEXT GEN ROBOTICS 2026",
-    title: "Industrial Grade Components Delivered Fast",
-    description: "Over 15,000+ original sensors, drone electronics, microcontrollers, and precision hardware.",
-    buttonText: "Explore Components",
-    buttonLink: "/shop",
-    bgGradient: "from-[#24007a] via-[#3b0b8c] to-[#ff6600]",
+    id: "pcb",
+    title: "PCB Manufacturing",
+    subtitle: "Quick Turn Prototypes",
+    icon: Cpu,
+    href: "/pcb-manufacturing",
   },
   {
-    id: "slide-2",
+    id: "3d",
+    title: "3D Printing",
+    subtitle: "SLA, FDM & Industrial",
+    icon: Box,
+    href: "/3d-printing",
+  },
+  {
+    id: "laser",
+    title: "Laser Cutting",
+    subtitle: "Metal & Non-Metal",
+    icon: Scissors,
+    href: "/shop?category=laser-cutting",
+  },
+  {
+    id: "battery",
+    title: "Custom Battery Pack",
+    subtitle: "Li-ion & LiFePO4",
+    icon: BatteryCharging,
+    href: "/custom-battery-pack",
+  },
+];
+
+const SLIDES = [
+  {
     badge: "PRECISION RAPID PROTOTYPING",
     title: "Custom SLA & FDM 3D Printing Service",
-    description: "High-resolution functional parts printed and dispatched in 24 hours.",
-    buttonText: "Get Instant Quote",
-    buttonLink: "/bulk-enquiry",
-    bgGradient: "from-[#0f172a] via-[#1e293b] to-[#ff6600]",
+    description:
+      "High-resolution functional parts printed and dispatched in 24 hours.",
+    cta: "Get Instant Quote",
+    href: "/shop?category=3d-printing",
+    gradient: "from-[#1e293b] via-[#0f172a] to-[#ff6600]",
   },
   {
-    id: "slide-3",
-    badge: "BATTERY PACK DESIGN",
-    title: "Custom Lithium-Ion & LiFePO4 Battery Assembly",
-    description: "Spot welded certified battery packs tailored with BMS protection for EV and drones.",
-    buttonText: "Order Custom Pack",
-    buttonLink: "/bulk-enquiry",
-    bgGradient: "from-[#14532d] via-[#15803d] to-[#ff6600]",
+    badge: "FAST TURNAROUND FR-4",
+    title: "Online PCB Manufacturing Service",
+    description:
+      "Upload your Gerber .zip/.rar file and get industrial-grade 1–6 layer PCBs fabricated.",
+    cta: "Get Instant Quote",
+    href: "/pcb-manufacturing",
+    gradient: "from-[#24007a] via-[#1a0059] to-[#ff6600]",
+  },
+  {
+    badge: "ROBOTICS & IOT ESSENTIALS",
+    title: "Sensors, ESP32 & Arduino Modules",
+    description:
+      "Genuine development boards and components ready for same-day dispatch.",
+    cta: "Shop Components",
+    href: "/shop",
+    gradient: "from-[#0f172a] via-[#1e1b4b] to-[#24007a]",
   },
 ];
 
 export default function HeroSection() {
-  const [currentSlide, setCurrentSlide] = useState(0);
-
-  const sideServices = [
-    { title: "PCB Manufacturing", icon: Cpu, desc: "Quick Turn Prototypes" },
-    { title: "3D Printing", icon: Printer, desc: "SLA, FDM & Industrial" },
-    { title: "Laser Cutting", icon: Scissors, desc: "Metal & Non-Metal" },
-    { title: "Custom Battery Pack", icon: BatteryCharging, desc: "Li-ion & LiFePO4" },
-  ];
+  const [activeSlide, setActiveSlide] = useState(0);
 
   useEffect(() => {
     const timer = setInterval(() => {
-      setCurrentSlide((prev) => (prev + 1) % DEFAULT_SLIDES.length);
+      setActiveSlide((prev) => (prev + 1) % SLIDES.length);
     }, 5000);
     return () => clearInterval(timer);
   }, []);
 
-  const prevSlide = () => {
-    setCurrentSlide((prev) => (prev - 1 + DEFAULT_SLIDES.length) % DEFAULT_SLIDES.length);
-  };
-
-  const nextSlide = () => {
-    setCurrentSlide((prev) => (prev + 1) % DEFAULT_SLIDES.length);
-  };
-
-  const active = DEFAULT_SLIDES[currentSlide];
+  const currentSlide = SLIDES[activeSlide];
 
   return (
-    <section className="max-w-[1440px] mx-auto px-6 sm:px-10 py-5 font-sans">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        
-        {/* Left Side Service Tiles */}
-        <div className="lg:col-span-3 grid grid-cols-2 lg:grid-cols-1 gap-2.5">
-          {sideServices.map((s, i) => {
-            const Icon = s.icon;
+    <section className="max-w-[1400px] mx-auto px-4 sm:px-8 py-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left Sidebar Service Cards */}
+        <div className="lg:col-span-3 flex flex-col gap-3">
+          {SERVICES.map((service) => {
+            const Icon = service.icon;
+            const isPCB = service.id === "pcb";
             return (
-              <div
-                key={i}
-                className="bg-white border border-gray-200 rounded-xl p-3.5 flex items-center gap-3 hover:border-[#ff6600] hover:shadow-xs transition group cursor-pointer"
+              <Link
+                key={service.id}
+                href={service.href}
+                className={`group flex items-center gap-3.5 p-4 rounded-xl border transition shadow-2xs ${
+                  isPCB
+                    ? "bg-white border-orange-200 hover:border-[#ff6600] hover:shadow-sm"
+                    : "bg-white border-gray-200 hover:border-[#ff6600] hover:shadow-sm"
+                }`}
               >
-                <div className="w-10 h-10 rounded-lg bg-orange-50 flex items-center justify-center text-[#ff6600] group-hover:bg-[#ff6600] group-hover:text-white transition shrink-0">
+                <div
+                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition ${
+                    isPCB
+                      ? "bg-[#ff6600] text-white"
+                      : "bg-orange-50 text-[#ff6600] group-hover:bg-[#ff6600] group-hover:text-white"
+                  }`}
+                >
                   <Icon className="w-5 h-5" />
                 </div>
-                <div>
-                  <h4 className="text-xs font-bold text-gray-900 group-hover:text-[#ff6600] transition">
-                    {s.title}
-                  </h4>
-                  <p className="text-[10px] text-gray-500">{s.desc}</p>
+                <div className="min-w-0">
+                  <p
+                    className={`text-sm font-black truncate ${
+                      isPCB
+                        ? "text-[#ff6600]"
+                        : "text-gray-900 group-hover:text-[#ff6600]"
+                    }`}
+                  >
+                    {service.title}
+                  </p>
+                  <p className="text-[11px] text-gray-500 truncate">
+                    {service.subtitle}
+                  </p>
                 </div>
-              </div>
+              </Link>
             );
           })}
         </div>
 
-        {/* Center Main Carousel Banner */}
+        {/* Right Hero Banner Carousel */}
         <div
-          className={`lg:col-span-9 rounded-2xl bg-gradient-to-r ${active.bgGradient} p-8 text-white flex flex-col justify-between relative overflow-hidden shadow-sm min-h-[300px] transition-all duration-500`}
+          className={`lg:col-span-9 relative rounded-2xl overflow-hidden bg-gradient-to-r ${currentSlide.gradient} text-white p-8 sm:p-12 flex flex-col justify-center min-h-[300px] shadow-md transition-all duration-500`}
         >
-          {/* Controls */}
-          <button
-            onClick={prevSlide}
-            aria-label="Previous Slide"
-            className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/30 hover:bg-black/50 text-white flex items-center justify-center transition"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
+          <span className="inline-block self-start bg-white/15 backdrop-blur-xs text-[10px] font-black tracking-widest uppercase px-3 py-1 rounded-full mb-4">
+            {currentSlide.badge}
+          </span>
 
-          <button
-            onClick={nextSlide}
-            aria-label="Next Slide"
-            className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/30 hover:bg-black/50 text-white flex items-center justify-center transition"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+          <h2 className="text-3xl sm:text-4xl font-black leading-tight max-w-xl">
+            {currentSlide.title}
+          </h2>
 
-          {/* Slide Content */}
-          <div className="relative z-10 max-w-xl pr-6">
-            <span className="bg-white/20 text-[10px] font-bold tracking-widest uppercase px-2.5 py-1 rounded-full">
-              {active.badge}
-            </span>
-            <h1 className="text-2xl sm:text-4xl font-black mt-3 leading-tight">
-              {active.title}
-            </h1>
-            <p className="text-xs sm:text-sm text-white/80 mt-2">
-              {active.description}
-            </p>
+          <p className="text-xs sm:text-sm text-gray-200 mt-3 max-w-lg">
+            {currentSlide.description}
+          </p>
+
+          <div className="mt-6">
             <Link
-              href={active.buttonLink}
-              className="mt-6 inline-block bg-[#ff6600] hover:bg-[#e65c00] text-white text-xs font-bold px-6 py-2.5 rounded-lg transition shadow-xs"
+              href={currentSlide.href}
+              className="inline-block bg-[#ff6600] hover:bg-[#e65c00] text-white text-xs sm:text-sm font-black px-6 py-3 rounded-xl transition shadow-sm"
             >
-              {active.buttonText}
+              {currentSlide.cta}
             </Link>
           </div>
 
-          {/* Pagination Indicators */}
-          <div className="flex items-center gap-2 mt-4 z-10">
-            {DEFAULT_SLIDES.map((_, idx) => (
+          {/* Left / Right Arrows */}
+          <button
+            type="button"
+            onClick={() =>
+              setActiveSlide((prev) =>
+                prev === 0 ? SLIDES.length - 1 : prev - 1
+              )
+            }
+            aria-label="Previous slide"
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/30 hover:bg-black/50 flex items-center justify-center transition"
+          >
+            <ChevronLeft className="w-4 h-4 text-white" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setActiveSlide((prev) => (prev + 1) % SLIDES.length)
+            }
+            aria-label="Next slide"
+            className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/30 hover:bg-black/50 flex items-center justify-center transition"
+          >
+            <ChevronRight className="w-4 h-4 text-white" />
+          </button>
+
+          {/* Pagination Dots */}
+          <div className="absolute bottom-5 left-8 flex items-center gap-2">
+            {SLIDES.map((_, idx) => (
               <button
                 key={idx}
-                onClick={() => setCurrentSlide(idx)}
+                type="button"
+                onClick={() => setActiveSlide(idx)}
                 aria-label={`Go to slide ${idx + 1}`}
                 className={`h-2 rounded-full transition-all ${
-                  idx === currentSlide ? "w-6 bg-white" : "w-2 bg-white/40 hover:bg-white/70"
+                  activeSlide === idx
+                    ? "w-7 bg-white"
+                    : "w-2 bg-white/40 hover:bg-white/70"
                 }`}
               />
             ))}
           </div>
         </div>
-
       </div>
     </section>
   );

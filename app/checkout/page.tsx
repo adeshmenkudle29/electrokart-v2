@@ -1,4 +1,9 @@
 "use client";
+import {
+  saveComponentOrder,
+  type ComponentOrderRecord,
+} from "@/lib/orders";
+
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
@@ -296,16 +301,20 @@ export default function CheckoutPage() {
   const pointsEarned = Math.floor(grandTotal / 100);
 
   // Finalize Order & Save to Order History
+    // Finalize Order & Save to Order History + Supabase Admin Orders
   const finalizeOrder = (paymentId: string, methodLabel: string) => {
     if (!selectedAddress) return;
 
+    const orderNumber = `EK-${Math.floor(100000 + Math.random() * 900000)}`;
+    const dateStr = new Date().toLocaleString("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+
     const orderRecord: ConfirmedOrder = {
-      orderNumber: `EK-${Math.floor(100000 + Math.random() * 900000)}`,
+      orderNumber,
       paymentId,
-      date: new Date().toLocaleString("en-IN", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }),
+      date: dateStr,
       customer: selectedAddress,
       shippingMethod: selectedShipping,
       items: cart.map((item) => ({
@@ -335,10 +344,52 @@ export default function CheckoutPage() {
       );
     } catch (_) {}
 
+    const adminRecord: ComponentOrderRecord = {
+      orderId: orderNumber,
+      createdAt: dateStr,
+      status: "Pending",
+      paymentMethod:
+        paymentPlan === "partial_25"
+          ? "25% Advance + 75% COD"
+          : "Razorpay Full",
+      subtotal: cartSubtotal,
+      shippingFee: shippingCharge,
+      totalAmount: grandTotal,
+      advancePaid: payableNow,
+      balanceDue: balanceDueOnDelivery,
+      customerName:
+        `${selectedAddress.firstName} ${selectedAddress.lastName}`.trim(),
+      customerPhone: selectedAddress.phone,
+      alternatePhone: "",
+      customerEmail: selectedAddress.email,
+      addressLine1: selectedAddress.streetAddress,
+      addressLine2: selectedAddress.streetAddress2 || "",
+      landmark: selectedAddress.companyName || "",
+      city: selectedAddress.city,
+      district: "",
+      state: selectedAddress.state,
+      pincode: selectedAddress.postcode,
+      gstNumber: selectedAddress.gst || "",
+      deliveryNotes: `Ref: ${paymentId} • Courier: ${selectedShipping.name} (${methodLabel})${
+        whatsappUpdates ? " • WhatsApp Updates: Yes" : ""
+      }`,
+      items: cart.map((item) => ({
+        id: item.id,
+        sku: item.sku,
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+        image_url: item.image_url,
+      })),
+    };
+
+    void saveComponentOrder(adminRecord);
+
     setConfirmedOrder(orderRecord);
     setIsProcessing(false);
     clearCart();
   };
+
 
   // Trigger Official Razorpay Gateway Window with payableNow (25% or 100%)
   const handlePlaceOrder = async () => {

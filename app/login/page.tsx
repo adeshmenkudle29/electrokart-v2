@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { Mail, Lock, Eye, EyeOff } from "lucide-react";
-import Navbar from "@/components/Navbar";
+
 import Footer from "@/components/Footer";
 
 export default function LoginPage() {
@@ -21,7 +21,7 @@ export default function LoginPage() {
 
   return (
     <main className="min-h-screen bg-[#f8f9fa] flex flex-col justify-between font-sans">
-      <Navbar />
+      
 
       <div className="flex-1 flex items-center justify-center px-4 py-16">
         <div className="w-full max-w-[480px] bg-white border border-gray-100 rounded-2xl shadow-sm p-8 sm:p-10">

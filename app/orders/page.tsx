@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { ChevronRight, Search, Lock, User, Package, Download } from "lucide-react";
-import Navbar from "@/components/Navbar";
+
 import Footer from "@/components/Footer";
 
 interface FlipkartOrderItem {
@@ -127,7 +127,7 @@ export default function OrdersPage() {
 
   return (
     <main className="min-h-screen bg-[#f1f3f6] flex flex-col justify-between font-sans">
-      <Navbar />
+     
 
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-5 flex-1 w-full">
         {/* Breadcrumb Strip */}

@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { Trash2, ShoppingCart, ChevronRight, Heart } from "lucide-react";
-import Navbar from "@/components/Navbar";
+
 import Footer from "@/components/Footer";
 import { useShop } from "@/context/ShopContext";
 
@@ -12,7 +12,7 @@ export default function WishlistPage() {
 
   return (
     <main className="min-h-screen bg-white flex flex-col justify-between font-sans">
-      <Navbar />
+      
 
       <div className="max-w-[1440px] mx-auto px-6 sm:px-12 py-8 flex-1 w-full">
         {/* Breadcrumbs */}
