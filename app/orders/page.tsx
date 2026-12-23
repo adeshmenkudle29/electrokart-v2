@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { ChevronRight, Search, Lock, User, Package, Download } from "lucide-react";
 
-import Footer from "@/components/Footer";
+
 
 interface FlipkartOrderItem {
   id: string;
@@ -325,7 +325,7 @@ export default function OrdersPage() {
         )}
       </div>
 
-      <Footer />
+      
     </main>
   );
 }

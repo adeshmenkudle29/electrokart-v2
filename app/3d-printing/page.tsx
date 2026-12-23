@@ -1,4 +1,6 @@
 "use client";
+import { create3DPrintOrder } from "@/lib/orders";
+import { supabase } from "@/lib/supabase";
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
@@ -18,6 +20,32 @@ import {
   Info,
 } from "lucide-react";
 import { useShop } from "@/context/ShopContext";
+import { BUSINESS } from "@/lib/site";
+
+// Uploads the customer's file to the private "customer-uploads" bucket.
+// Returns the path inside the bucket (saved in the order so the admin can download it).
+async function uploadCustomerFile(
+  file: File,
+  folderName: string,
+  orderCode: string
+): Promise<{ path?: string; error?: string }> {
+  if (!supabase) return { error: "Supabase is not configured." };
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const owner = user?.id || "guest";
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const path = `${folderName}/${owner}/${orderCode}/${safeName}`;
+
+  const { error } = await supabase.storage
+    .from("customer-uploads")
+    .upload(path, file, { upsert: false });
+
+  if (error) return { error: error.message };
+  return { path };
+}
 
 export interface Print3DOrderRecord {
   orderId: string;
@@ -89,6 +117,7 @@ export default function ThreeDPrintingPage() {
     name: string;
     size: string;
   } | null>(null);
+  const [modelRaw, setModelRaw] = useState<File | null>(null);
   const [fileUnit, setFileUnit] = useState<"mm" | "Inch">("mm");
   const [rotX, setRotX] = useState(0);
   const [rotY, setRotY] = useState(0);
@@ -155,17 +184,19 @@ export default function ThreeDPrintingPage() {
     if (!file) return;
     const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
     setModelFile({ name: file.name, size: `${sizeMB} MB` });
+    setModelRaw(file);
   };
 
   const handleTrySample = () => {
     setModelFile({ name: "enclosure_sample_v2.3mf", size: "1.84 MB" });
+    setModelRaw(null);
   };
 
   const handleApplyRotation = () => {
     setAppliedRot({ x: rotX, y: rotY, z: rotZ });
   };
 
-  const handleConfirmOrder = (e: React.FormEvent) => {
+  const handleConfirmOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     const newOrder: Print3DOrderRecord = {
       orderId: `3DP-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -190,6 +221,45 @@ export default function ThreeDPrintingPage() {
       unitPrice: pricing.unit,
       totalPrice: pricing.total,
     };
+
+    // Save to Supabase (file upload + order row) so it appears in the admin dashboard
+    let cadBucketPath: string | undefined = undefined;
+    if (modelRaw) {
+      const up = await uploadCustomerFile(modelRaw, "3d", newOrder.orderId);
+      if (up.error) {
+        alert(`Model file upload failed: ${up.error}`);
+        return;
+      }
+      cadBucketPath = up.path;
+    }
+
+    const dbResult = await create3DPrintOrder({
+      orderCode: newOrder.orderId,
+      customerName: newOrder.customerName,
+      customerPhone: newOrder.customerPhone,
+      customerEmail: newOrder.customerEmail,
+      cadFileName: newOrder.fileName,
+      cadBucketPath,
+      material: newOrder.material,
+      color: newOrder.color,
+      infillPct: parseInt(newOrder.infillDensity, 10) || 0,
+      quantity: newOrder.quantity,
+      specs: {
+        unit: newOrder.unit,
+        rotation: newOrder.rotation,
+        printerQuality: newOrder.printerQuality,
+        infillDensity: newOrder.infillDensity,
+        infillPattern: newOrder.infillPattern,
+        unitPrice: newOrder.unitPrice,
+        fileSize: newOrder.fileSize,
+      },
+      totalPrice: Number(newOrder.totalPrice) || 0,
+    });
+
+    if (!dbResult.ok) {
+      alert(dbResult.error || "Could not save 3D print order to Supabase.");
+      return;
+    }
 
     try {
       const existing = JSON.parse(
@@ -285,7 +355,7 @@ export default function ThreeDPrintingPage() {
 
               <p className="text-[11px] text-purple-200 pt-1">
                 For bulk orders or B2B inquiries, email:{" "}
-                <strong className="text-white">sales@electrokart.in</strong>
+                <strong className="text-white">{BUSINESS.email}</strong>
               </p>
             </div>
 
@@ -830,7 +900,7 @@ export default function ThreeDPrintingPage() {
             <Headphones className="w-6 h-6 text-[#24007a] mx-auto mb-1.5" />
             <p className="text-xs font-bold text-gray-900">Need Support?</p>
             <span className="text-[11px] text-[#ff6600] font-semibold">
-              1800 266 6123
+              {BUSINESS.phone}
             </span>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-4">
@@ -911,7 +981,7 @@ export default function ThreeDPrintingPage() {
               <p className="text-gray-600 flex items-center gap-2">
                 <Info className="w-4 h-4 text-[#24007a]" />
                 Standard FDM 3D printing terms, tolerances (±0.2mm), and
-                customer support apply. Contact 1800 266 6123 for custom B2B
+                customer support apply. Contact {BUSINESS.phone} for custom B2B
                 quotes.
               </p>
             )}

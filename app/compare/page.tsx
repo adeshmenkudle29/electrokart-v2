@@ -3,8 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Shuffle, Star, ShoppingCart, Check, X } from "lucide-react";
-import Navbar from "@/components/Navbar";
-import Footer from "@/components/Footer";
+
+
 import { INITIAL_PRODUCTS, ProductItem } from "@/lib/catalogData";
 import { useShop } from "@/context/ShopContext";
 
@@ -17,7 +17,7 @@ export default function ComparePage() {
 
   return (
     <main className="min-h-screen bg-[#f8f9fa] flex flex-col justify-between font-sans">
-      <Navbar />
+      
 
       <div className="max-w-[1440px] mx-auto px-6 sm:px-12 py-8 flex-1 w-full">
         {/* Breadcrumb */}
@@ -200,7 +200,7 @@ export default function ComparePage() {
         </div>
       </div>
 
-      <Footer />
+    
     </main>
   );
 }

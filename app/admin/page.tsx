@@ -22,200 +22,421 @@ import {
   Copy,
   Check,
   X,
+  Download,
+  Truck,
 } from "lucide-react";
 import { supabase, FALLBACK_PRODUCTS, type ProductItem } from "@/lib/supabase";
-import {
-  loadAllComponentOrders,
-  updateComponentOrderStatus,
-  type ComponentOrderRecord,
-  type ComponentOrderStatus,
-} from "@/lib/orders";
-import type { PCBOrderRecord } from "@/app/pcb-manufacturing/page";
-import type { Print3DOrderRecord } from "@/app/3d-printing/page";
-import type { CustomBatteryRequest } from "@/app/custom-battery-pack/page";
 
-const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || "1234";
-const SESSION_KEY = "electrokart_admin_unlocked";
+// Private bucket where customers upload Gerber / CAD files.
+// Change this if your PCB / 3D upload code uses a different bucket name.
+const UPLOAD_BUCKET = "customer-uploads";
 
 type TabId = "overview" | "orders" | "pcb" | "3d" | "battery" | "products";
 
+interface OrderItemRow {
+  id: string;
+  sku: string;
+  name: string;
+  unit_price: number;
+  quantity: number;
+  line_total?: number;
+}
+
+interface ComponentOrderRow {
+  id: string;
+  order_number: string;
+  created_at: string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string;
+  gstin?: string;
+  address_snapshot?: Record<string, any>;
+  shipping_method?: string;
+  payment_plan?: string;
+  payment_status?: string;
+  razorpay_payment_id?: string | null;
+  subtotal?: number;
+  shipping_cost?: number;
+  grand_total: number;
+  advance_paid: number;
+  balance_due: number;
+  fulfillment_status: string;
+  delivery_notes?: string;
+  order_items?: OrderItemRow[];
+}
+
+interface PcbOrderRow {
+  id: string;
+  order_code: string;
+  created_at: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string;
+  gerber_file_name: string;
+  gerber_bucket_path?: string | null;
+  layers: number;
+  length_mm: number;
+  width_mm: number;
+  quantity: number;
+  total_price: number;
+  status: string;
+  specs?: Record<string, any>;
+}
+
+interface Print3DOrderRow {
+  id: string;
+  order_code: string;
+  created_at: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string;
+  cad_file_name: string;
+  cad_bucket_path?: string | null;
+  material: string;
+  color: string;
+  infill_pct: number;
+  quantity: number;
+  total_price: number;
+  status: string;
+  specs?: Record<string, any>;
+}
+
+interface BatteryQuoteRow {
+  id: string;
+  request_code: string;
+  created_at: string;
+  full_name: string;
+  contact_number: string;
+  email?: string;
+  battery_chemistry: string;
+  nominal_voltage: string;
+  max_capacity_mah: number;
+  need_bms: string;
+  quantity: number;
+  notes?: string;
+  status: string;
+}
+
 export default function AdminDashboardPage() {
   const [isUnlocked, setIsUnlocked] = useState(false);
-  const [pinInput, setPinInput] = useState("");
-  const [pinError, setPinError] = useState("");
+  const [authChecked, setAuthChecked] = useState(false);
+  const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
 
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const [componentOrders, setComponentOrders] = useState<ComponentOrderRecord[]>([]);
-  const [pcbOrders, setPcbOrders] = useState<PCBOrderRecord[]>([]);
-  const [print3DOrders, setPrint3DOrders] = useState<Print3DOrderRecord[]>([]);
-  const [batteryOrders, setBatteryOrders] = useState<CustomBatteryRequest[]>([]);
+  const [componentOrders, setComponentOrders] = useState<ComponentOrderRow[]>([]);
+  const [pcbOrders, setPcbOrders] = useState<PcbOrderRow[]>([]);
+  const [print3DOrders, setPrint3DOrders] = useState<Print3DOrderRow[]>([]);
+  const [batteryOrders, setBatteryOrders] = useState<BatteryQuoteRow[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
 
   const [modalTitle, setModalTitle] = useState("");
   const [modalData, setModalData] = useState<Record<string, any> | null>(null);
 
+  // ───────── Supabase login + admin check ─────────
   useEffect(() => {
-    try {
-      if (sessionStorage.getItem(SESSION_KEY) === "true") {
-        setIsUnlocked(true);
+    if (!supabase) {
+      setAuthChecked(true);
+      return;
+    }
+    const sb = supabase;
+
+    const check = async (uid?: string) => {
+      if (!uid) {
+        setIsUnlocked(false);
+        setAuthChecked(true);
+        return;
       }
-    } catch (_) {}
+      const { data } = await sb
+        .from("admins")
+        .select("user_id")
+        .eq("user_id", uid)
+        .maybeSingle();
+      if (data) {
+        setIsUnlocked(true);
+        setAuthError("");
+      } else {
+        setIsUnlocked(false);
+        setAuthError("This account is not an admin.");
+        await sb.auth.signOut();
+      }
+      setAuthChecked(true);
+    };
+
+    sb.auth.getSession().then(({ data }) => void check(data.session?.user.id));
+    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+      void check(session?.user.id);
+    });
+    return () => sub.subscription.unsubscribe();
   }, []);
 
   const loadAllData = async () => {
     setLoading(true);
-    try {
-      const ordersData = await loadAllComponentOrders();
-      setComponentOrders(ordersData);
-
-      const savedPcb = JSON.parse(
-        localStorage.getItem("electrokart_pcb_orders") || "[]"
-      );
-      const saved3D = JSON.parse(
-        localStorage.getItem("electrokart_3d_orders") || "[]"
-      );
-      const savedBattery = JSON.parse(
-        localStorage.getItem("electrokart_battery_orders") || "[]"
-      );
-
-      setPcbOrders(Array.isArray(savedPcb) ? savedPcb : []);
-      setPrint3DOrders(Array.isArray(saved3D) ? saved3D : []);
-      setBatteryOrders(Array.isArray(savedBattery) ? savedBattery : []);
-    } catch (_) {}
-
-    if (supabase) {
-      const { data } = await supabase
-        .from("products")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (data && data.length > 0) {
-        setProducts(data);
-        setLoading(false);
-        return;
-      }
-    }
-
-    try {
-      const localProducts = JSON.parse(
-        localStorage.getItem("electrokart_products") || "[]"
-      );
-      setProducts([...localProducts, ...FALLBACK_PRODUCTS]);
-    } catch (_) {
+    setLoadError("");
+    if (!supabase) {
       setProducts(FALLBACK_PRODUCTS);
+      setLoading(false);
+      return;
     }
-    setLoading(false);
+
+    try {
+      const [
+        ordersRes,
+        pcbRes,
+        print3DRes,
+        batteryRes,
+        productsRes,
+      ] = await Promise.all([
+        supabase
+          .from("orders")
+          .select("*, order_items(*)")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("pcb_orders")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("print_3d_orders")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("battery_quotes")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("products")
+          .select("*")
+          .order("created_at", { ascending: false }),
+      ]);
+
+      const errors = [ordersRes, pcbRes, print3DRes, batteryRes, productsRes]
+        .map((r) => r.error?.message)
+        .filter(Boolean);
+      if (errors.length > 0) setLoadError(errors.join(" | "));
+
+      setComponentOrders((ordersRes.data as ComponentOrderRow[]) || []);
+      setPcbOrders((pcbRes.data as PcbOrderRow[]) || []);
+      setPrint3DOrders((print3DRes.data as Print3DOrderRow[]) || []);
+      setBatteryOrders((batteryRes.data as BatteryQuoteRow[]) || []);
+      setProducts(
+        productsRes.data && productsRes.data.length > 0
+          ? (productsRes.data as ProductItem[])
+          : FALLBACK_PRODUCTS
+      );
+    } catch (err) {
+      console.error("Failed to load admin data:", err);
+      setLoadError("Failed to load admin data. Check the browser console.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     if (isUnlocked) {
-      loadAllData();
+      void loadAllData();
     }
   }, [isUnlocked]);
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.trim() === ADMIN_PIN) {
-      setIsUnlocked(true);
-      setPinError("");
-      setPinInput("");
-      try {
-        sessionStorage.setItem(SESSION_KEY, "true");
-      } catch (_) {}
-    } else {
-      setPinError("Incorrect PIN. Please try again.");
-      setPinInput("");
-    }
+    if (!supabase) return;
+    setAuthBusy(true);
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithPassword({
+      email: emailInput.trim(),
+      password: passwordInput,
+    });
+    if (error) setAuthError(error.message);
+    setPasswordInput("");
+    setAuthBusy(false);
   };
 
   const handleLock = () => {
-    setIsUnlocked(false);
-    try {
-      sessionStorage.removeItem(SESSION_KEY);
-    } catch (_) {}
+    void supabase?.auth.signOut();
   };
 
-  const copyShippingLabel = (o: ComponentOrderRecord) => {
+  // ───────── Open customer-uploaded file (Gerber / CAD) ─────────
+  const openFile = async (path?: string | null) => {
+    if (!supabase) return;
+    if (!path) {
+      alert("No file is stored for this order.");
+      return;
+    }
+    const { data, error } = await supabase.storage
+      .from(UPLOAD_BUCKET)
+      .createSignedUrl(path, 300);
+    if (error || !data) {
+      alert(error?.message || "Could not open file.");
+      return;
+    }
+    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const copyShippingLabel = (order: ComponentOrderRow) => {
+    const addr = order.address_snapshot || {};
+    const line1 = addr.streetAddress || addr.line1 || "";
+    const line2 = addr.streetAddress2 || addr.line2 || "";
+    const city = addr.city || "";
+    const state = addr.state || "";
+    const pincode = addr.postcode || addr.pincode || "";
+
     const label = [
-      `Order ID: ${o.orderId}`,
-      `To: ${o.customerName}`,
-      `Phone: ${o.customerPhone}${o.alternatePhone ? ` / ${o.alternatePhone}` : ""}`,
-      `Email: ${o.customerEmail}`,
-      `Address: ${o.addressLine1}${o.addressLine2 ? `, ${o.addressLine2}` : ""}`,
-      o.landmark ? `Landmark/Company: ${o.landmark}` : "",
-      `${o.city}${o.district ? `, ${o.district}` : ""}, ${o.state} - ${o.pincode}`,
-      o.gstNumber ? `GSTIN: ${o.gstNumber}` : "",
-      `Payment: ${o.paymentMethod} (Paid: ₹${o.advancePaid}, Balance Due: ₹${o.balanceDue})`,
+      `Order ID: ${order.order_number}`,
+      `To: ${order.customer_name}`,
+      `Phone: ${order.customer_phone}`,
+      `Email: ${order.customer_email}`,
+      `Address: ${line1}${line2 ? `, ${line2}` : ""}`,
+      `${city}, ${state} - ${pincode}`,
+      order.gstin ? `GSTIN: ${order.gstin}` : "",
+      `Payment: ${order.payment_plan || "full"} (Paid: ₹${order.advance_paid}, Balance Due: ₹${order.balance_due})`,
     ]
       .filter(Boolean)
       .join("\n");
 
     navigator.clipboard?.writeText(label);
-    setCopiedId(o.orderId);
+    setCopiedId(order.order_number);
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const updatePcbStatus = (orderId: string, status: PCBOrderRecord["status"]) => {
-    const updated = pcbOrders.map((o) =>
-      o.orderId === orderId ? { ...o, status } : o
+  const updateOrderStatus = async (id: string, fulfillment_status: string) => {
+    setComponentOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, fulfillment_status } : o))
     );
-    setPcbOrders(updated);
-    localStorage.setItem("electrokart_pcb_orders", JSON.stringify(updated));
+    if (supabase) {
+      const { error } = await supabase
+        .from("orders")
+        .update({ fulfillment_status })
+        .eq("id", id);
+      if (error) alert(error.message);
+    }
   };
 
-  const update3DStatus = (
-    orderId: string,
-    status: Print3DOrderRecord["status"]
+  const updatePcbStatus = async (id: string, status: string) => {
+    setPcbOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, status } : o))
+    );
+    if (supabase) {
+      const { error } = await supabase
+        .from("pcb_orders")
+        .update({ status })
+        .eq("id", id);
+      if (error) alert(error.message);
+    }
+  };
+
+  const update3DStatus = async (id: string, status: string) => {
+    setPrint3DOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, status } : o))
+    );
+    if (supabase) {
+      const { error } = await supabase
+        .from("print_3d_orders")
+        .update({ status })
+        .eq("id", id);
+      if (error) alert(error.message);
+    }
+  };
+
+  const updateBatteryStatus = async (id: string, status: string) => {
+    setBatteryOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, status } : o))
+    );
+    if (supabase) {
+      const { error } = await supabase
+        .from("battery_quotes")
+        .update({ status })
+        .eq("id", id);
+      if (error) alert(error.message);
+    }
+  };
+
+  const deletePcbOrder = async (order: PcbOrderRow) => {
+    if (!confirm(`Delete PCB order ${order.order_code}?`)) return;
+    setPcbOrders((prev) => prev.filter((o) => o.id !== order.id));
+    if (supabase) {
+      await supabase.from("pcb_orders").delete().eq("id", order.id);
+      if (order.gerber_bucket_path) {
+        await supabase.storage.from(UPLOAD_BUCKET).remove([order.gerber_bucket_path]);
+      }
+    }
+  };
+
+  const delete3DOrder = async (order: Print3DOrderRow) => {
+    if (!confirm(`Delete 3D Print order ${order.order_code}?`)) return;
+    setPrint3DOrders((prev) => prev.filter((o) => o.id !== order.id));
+    if (supabase) {
+      await supabase.from("print_3d_orders").delete().eq("id", order.id);
+      if (order.cad_bucket_path) {
+        await supabase.storage.from(UPLOAD_BUCKET).remove([order.cad_bucket_path]);
+      }
+    }
+  };
+
+  const deleteBatteryOrder = async (id: string, code: string) => {
+    if (!confirm(`Delete Battery quote ${code}?`)) return;
+    setBatteryOrders((prev) => prev.filter((o) => o.id !== id));
+    if (supabase) {
+      await supabase.from("battery_quotes").delete().eq("id", id);
+    }
+  };
+
+  // Save courier name / AWB so the customer sees it on the Track Order page
+  const editTracking = async (
+    table: "orders" | "pcb_orders" | "print_3d_orders" | "battery_quotes",
+    row: {
+      id: string;
+      courier_name?: string | null;
+      tracking_number?: string | null;
+      tracking_url?: string | null;
+    }
   ) => {
-    const updated = print3DOrders.map((o) =>
-      o.orderId === orderId ? { ...o, status } : o
+    if (!supabase) return;
+    const courier = prompt(
+      "Courier name (for example: Shiprocket - Delhivery)",
+      row.courier_name || ""
     );
-    setPrint3DOrders(updated);
-    localStorage.setItem("electrokart_3d_orders", JSON.stringify(updated));
-  };
-
-  const updateBatteryStatus = (
-    requestId: string,
-    status: CustomBatteryRequest["status"]
-  ) => {
-    const updated = batteryOrders.map((o) =>
-      o.requestId === requestId ? { ...o, status } : o
+    if (courier === null) return;
+    const awb = prompt("Tracking / AWB number", row.tracking_number || "");
+    if (awb === null) return;
+    const url = prompt(
+      "Tracking link (optional). Leave empty to use the Shiprocket tracking link.",
+      row.tracking_url || ""
     );
-    setBatteryOrders(updated);
-    localStorage.setItem("electrokart_battery_orders", JSON.stringify(updated));
-  };
+    if (url === null) return;
 
-  const deletePcbOrder = (orderId: string) => {
-    if (!confirm(`Delete PCB order ${orderId}?`)) return;
-    const updated = pcbOrders.filter((o) => o.orderId !== orderId);
-    setPcbOrders(updated);
-    localStorage.setItem("electrokart_pcb_orders", JSON.stringify(updated));
-  };
+    const { error } = await supabase
+      .from(table)
+      .update({
+        courier_name: courier.trim() || null,
+        tracking_number: awb.trim() || null,
+        tracking_url: url.trim() || null,
+      })
+      .eq("id", row.id);
 
-  const delete3DOrder = (orderId: string) => {
-    if (!confirm(`Delete 3D Print order ${orderId}?`)) return;
-    const updated = print3DOrders.filter((o) => o.orderId !== orderId);
-    setPrint3DOrders(updated);
-    localStorage.setItem("electrokart_3d_orders", JSON.stringify(updated));
-  };
-
-  const deleteBatteryOrder = (requestId: string) => {
-    if (!confirm(`Delete Battery request ${requestId}?`)) return;
-    const updated = batteryOrders.filter((o) => o.requestId !== requestId);
-    setBatteryOrders(updated);
-    localStorage.setItem("electrokart_battery_orders", JSON.stringify(updated));
+    if (error) {
+      alert(error.message);
+      return;
+    }
+    void loadAllData();
   };
 
   const ordersRevenue = componentOrders.reduce(
-    (sum, o) => sum + (o.totalAmount || 0),
+    (sum, o) => sum + Number(o.grand_total || 0),
     0
   );
-  const pcbRevenue = pcbOrders.reduce((sum, o) => sum + (o.totalPrice || 0), 0);
+  const pcbRevenue = pcbOrders.reduce(
+    (sum, o) => sum + Number(o.total_price || 0),
+    0
+  );
   const print3DRevenue = print3DOrders.reduce(
-    (sum, o) => sum + (o.totalPrice || 0),
+    (sum, o) => sum + Number(o.total_price || 0),
     0
   );
   const totalRevenue = ordersRevenue + pcbRevenue + print3DRevenue;
@@ -227,13 +448,39 @@ export default function AdminDashboardPage() {
     batteryOrders.length;
 
   const pendingCount =
-    componentOrders.filter((o) => o.status === "Pending").length +
-    pcbOrders.filter((o) => o.status === "Pending").length +
-    print3DOrders.filter((o) => o.status === "Pending").length +
-    batteryOrders.filter((o) => o.status === "Pending Review").length;
+    componentOrders.filter((o) => o.fulfillment_status === "pending").length +
+    pcbOrders.filter((o) => o.status === "pending_review").length +
+    print3DOrders.filter((o) => o.status === "pending_review").length +
+    batteryOrders.filter((o) => o.status === "pending_review").length;
 
   const q = searchQuery.trim().toLowerCase();
 
+  // ───────── Not configured ─────────
+  if (!supabase) {
+    return (
+      <div className="min-h-[80vh] bg-[#f8f9fa] flex items-center justify-center p-4 font-sans">
+        <div className="bg-white border border-gray-200 rounded-2xl max-w-md w-full p-8 shadow-lg text-center">
+          <h1 className="text-lg font-black text-gray-900">
+            Supabase is not connected
+          </h1>
+          <p className="text-xs text-gray-600 mt-2">
+            Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to
+            .env.local, then restart the dev server.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-[80vh] flex items-center justify-center text-sm text-gray-500 font-sans">
+        Loading…
+      </div>
+    );
+  }
+
+  // ───────── Login screen ─────────
   if (!isUnlocked) {
     return (
       <div className="min-h-[80vh] bg-[#f8f9fa] flex items-center justify-center p-4 font-sans">
@@ -241,32 +488,48 @@ export default function AdminDashboardPage() {
           <div className="w-14 h-14 rounded-2xl bg-[#24007a] text-white flex items-center justify-center mx-auto mb-4 shadow-sm">
             <Lock className="w-7 h-7" />
           </div>
-          <h1 className="text-xl font-black text-gray-900">ElectroKart Admin</h1>
+          <h1 className="text-xl font-black text-gray-900">
+            ElectroKart Admin
+          </h1>
           <p className="text-xs text-gray-500 mt-1 mb-6">
-            Enter your private PIN to access the control center.
+            Sign in with your admin account to open the control center.
           </p>
 
-          <form onSubmit={handleUnlock} className="space-y-4">
+          <form onSubmit={handleUnlock} className="space-y-3 text-left">
+            <input
+              type="email"
+              required
+              autoFocus
+              value={emailInput}
+              onChange={(e) => {
+                setEmailInput(e.target.value);
+                setAuthError("");
+              }}
+              placeholder="Admin email"
+              className="w-full text-sm border-2 border-gray-200 focus:border-[#24007a] rounded-xl px-4 py-3 outline-none transition"
+            />
             <input
               type="password"
-              inputMode="numeric"
-              autoFocus
-              value={pinInput}
+              required
+              value={passwordInput}
               onChange={(e) => {
-                setPinInput(e.target.value);
-                setPinError("");
+                setPasswordInput(e.target.value);
+                setAuthError("");
               }}
-              placeholder="••••"
-              className="w-full text-center tracking-[0.5em] text-xl font-black border-2 border-gray-200 focus:border-[#24007a] rounded-xl px-4 py-3 outline-none transition"
+              placeholder="Password"
+              className="w-full text-sm border-2 border-gray-200 focus:border-[#24007a] rounded-xl px-4 py-3 outline-none transition"
             />
-            {pinError && (
-              <p className="text-xs font-bold text-red-600">{pinError}</p>
+
+            {authError && (
+              <p className="text-xs font-bold text-red-600">{authError}</p>
             )}
+
             <button
               type="submit"
-              className="w-full bg-[#24007a] hover:bg-[#ff6600] text-white text-xs font-black py-3.5 rounded-xl transition shadow-sm"
+              disabled={authBusy}
+              className="w-full bg-[#24007a] hover:bg-[#ff6600] disabled:bg-gray-300 text-white text-xs font-black py-3.5 rounded-xl transition shadow-sm"
             >
-              Unlock Dashboard
+              {authBusy ? "Signing in…" : "Unlock Dashboard"}
             </button>
           </form>
 
@@ -281,25 +544,25 @@ export default function AdminDashboardPage() {
     );
   }
 
+  // ───────── Dashboard ─────────
   return (
     <div className="min-h-screen bg-[#f8f9fa] font-sans py-6 px-4 sm:px-8">
       <div className="max-w-[1400px] mx-auto space-y-6">
-        {/* Header */}
         <div className="bg-white border border-gray-200 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-2xs">
           <div>
             <h1 className="text-2xl font-black text-gray-900">
               Admin Control Center
             </h1>
             <p className="text-xs text-gray-500 mt-0.5">
-              Monitor component delivery orders, PCB orders, 3D prints, battery
-              quotes, and products.
+              Separate live tables for orders, PCB, 3D prints, battery quotes,
+              and catalog products.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={loadAllData}
+              onClick={() => void loadAllData()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:border-[#24007a] transition"
             >
               <RefreshCw
@@ -320,48 +583,55 @@ export default function AdminDashboardPage() {
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gray-900 hover:bg-red-600 text-white text-xs font-bold transition"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Lock</span>
+              <span>Sign out</span>
             </button>
           </div>
         </div>
 
-        {/* Tabs */}
+        {loadError && (
+          <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl px-4 py-3">
+            {loadError}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
-            {[
-              { id: "overview", label: "Overview", icon: LayoutDashboard },
-              {
-                id: "orders",
-                label: `Store Orders (${componentOrders.length})`,
-                icon: ShoppingBag,
-              },
-              {
-                id: "pcb",
-                label: `PCB Orders (${pcbOrders.length})`,
-                icon: Cpu,
-              },
-              {
-                id: "3d",
-                label: `3D Prints (${print3DOrders.length})`,
-                icon: Box,
-              },
-              {
-                id: "battery",
-                label: `Battery Quotes (${batteryOrders.length})`,
-                icon: BatteryCharging,
-              },
-              {
-                id: "products",
-                label: `Products (${products.length})`,
-                icon: Package,
-              },
-            ].map((tab) => {
+            {(
+              [
+                { id: "overview", label: "Overview", icon: LayoutDashboard },
+                {
+                  id: "orders",
+                  label: `Store Orders (${componentOrders.length})`,
+                  icon: ShoppingBag,
+                },
+                {
+                  id: "pcb",
+                  label: `PCB Orders (${pcbOrders.length})`,
+                  icon: Cpu,
+                },
+                {
+                  id: "3d",
+                  label: `3D Prints (${print3DOrders.length})`,
+                  icon: Box,
+                },
+                {
+                  id: "battery",
+                  label: `Battery Quotes (${batteryOrders.length})`,
+                  icon: BatteryCharging,
+                },
+                {
+                  id: "products",
+                  label: `Products (${products.length})`,
+                  icon: Package,
+                },
+              ] as const
+            ).map((tab) => {
               const Icon = tab.icon;
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id as TabId)}
+                  onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold border transition ${
                     activeTab === tab.id
                       ? "bg-[#24007a] text-white border-[#24007a]"
@@ -382,14 +652,13 @@ export default function AdminDashboardPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search ID, name, phone, PIN..."
+                placeholder="Search ID, name, phone..."
                 className="w-full bg-white border border-gray-300 rounded-xl pl-8 pr-3 py-2 text-xs outline-none focus:border-[#24007a]"
               />
             </div>
           )}
         </div>
 
-        {/* OVERVIEW */}
         {activeTab === "overview" && (
           <div className="space-y-6">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -397,19 +666,19 @@ export default function AdminDashboardPage() {
                 icon={<IndianRupee className="w-5 h-5 text-[#ff6600]" />}
                 label="Total Revenue"
                 value={`₹${totalRevenue.toLocaleString("en-IN")}`}
-                sub="Store + PCB + 3D Printing"
+                sub="Orders + PCB + 3D Printing"
               />
               <MetricCard
                 icon={<CheckCircle2 className="w-5 h-5 text-green-600" />}
-                label="Total Orders & Requests"
+                label="Total Orders & Quotes"
                 value={String(totalRequests)}
-                sub={`${componentOrders.length} Store • ${pcbOrders.length} PCB • ${print3DOrders.length} 3D`}
+                sub={`${componentOrders.length} Store • ${pcbOrders.length} PCB • ${print3DOrders.length} 3D • ${batteryOrders.length} Battery`}
               />
               <MetricCard
                 icon={<Clock className="w-5 h-5 text-amber-600" />}
                 label="Pending Actions"
                 value={String(pendingCount)}
-                sub="Awaiting fulfillment"
+                sub="Awaiting review or dispatch"
               />
               <MetricCard
                 icon={<Package className="w-5 h-5 text-[#24007a]" />}
@@ -419,9 +688,9 @@ export default function AdminDashboardPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <QuickLinkCard
-                title="Store Orders (Delivery)"
+                title="Store Orders"
                 count={componentOrders.length}
                 sub={`₹${ordersRevenue.toLocaleString("en-IN")} total`}
                 onClick={() => setActiveTab("orders")}
@@ -441,22 +710,21 @@ export default function AdminDashboardPage() {
               <QuickLinkCard
                 title="Custom Battery Packs"
                 count={batteryOrders.length}
-                sub="Custom engineering quotes"
+                sub="Engineering quotes"
                 onClick={() => setActiveTab("battery")}
               />
             </div>
           </div>
         )}
 
-        {/* STORE ORDERS TAB */}
         {activeTab === "orders" && (
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase text-[10px]">
                   <tr>
-                    <th className="py-3 px-4">Order ID</th>
-                    <th className="py-3 px-4">Customer & Contact</th>
+                    <th className="py-3 px-4">Order #</th>
+                    <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Delivery Address</th>
                     <th className="py-3 px-4">Items</th>
                     <th className="py-3 px-4">Payment</th>
@@ -469,122 +737,133 @@ export default function AdminDashboardPage() {
                     .filter(
                       (o) =>
                         !q ||
-                        o.orderId.toLowerCase().includes(q) ||
-                        o.customerName.toLowerCase().includes(q) ||
-                        o.customerPhone.toLowerCase().includes(q) ||
-                        o.pincode.toLowerCase().includes(q)
+                        o.order_number.toLowerCase().includes(q) ||
+                        o.customer_name.toLowerCase().includes(q) ||
+                        o.customer_phone.toLowerCase().includes(q) ||
+                        o.customer_email.toLowerCase().includes(q)
                     )
-                    .map((order) => (
-                      <tr key={order.orderId} className="hover:bg-gray-50 align-top">
-                        <td className="py-3 px-4 font-mono font-bold text-[#24007a]">
-                          {order.orderId}
-                          <p className="text-[10px] font-sans font-normal text-gray-400">
-                            {order.createdAt}
-                          </p>
-                        </td>
-                        <td className="py-3 px-4">
-                          <p className="font-bold text-gray-900">
-                            {order.customerName}
-                          </p>
-                          <p className="text-[11px] text-gray-600">
-                            {order.customerPhone}
-                          </p>
-                          <p className="text-[10px] text-gray-400">
-                            {order.customerEmail}
-                          </p>
-                          {order.gstNumber && (
-                            <p className="text-[10px] font-mono text-[#24007a]">
-                              GST: {order.gstNumber}
+                    .map((order) => {
+                      const addr = order.address_snapshot || {};
+                      return (
+                        <tr key={order.id} className="hover:bg-gray-50 align-top">
+                          <td className="py-3 px-4 font-mono font-bold text-[#24007a]">
+                            {order.order_number}
+                            <p className="text-[10px] font-sans font-normal text-gray-400">
+                              {new Date(order.created_at).toLocaleDateString("en-IN")}
                             </p>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 max-w-[240px] text-[11px] text-gray-700">
-                          <p>{order.addressLine1}</p>
-                          {order.addressLine2 && <p>{order.addressLine2}</p>}
-                          <p className="font-semibold text-gray-900">
-                            {order.city}, {order.state} - {order.pincode}
-                          </p>
-                        </td>
-                        <td className="py-3 px-4 text-[11px]">
-                          {order.items.map((it) => (
-                            <p key={`${order.orderId}-${it.id}`}>
-                              {it.name} × <strong>{it.quantity}</strong>
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-bold text-gray-900">
+                              {order.customer_name}
                             </p>
-                          ))}
-                        </td>
-                        <td className="py-3 px-4">
-                          <p className="font-black text-gray-900">
-                            ₹{order.totalAmount.toLocaleString("en-IN")}
-                          </p>
-                          <p className="text-[10px] text-green-700">
-                            Paid: ₹{order.advancePaid.toLocaleString("en-IN")}
-                          </p>
-                          {order.balanceDue > 0 && (
-                            <p className="text-[10px] text-amber-700 font-semibold">
-                              COD: ₹{order.balanceDue.toLocaleString("en-IN")}
+                            <p className="text-[11px] text-gray-600">
+                              {order.customer_phone}
                             </p>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <select
-                            value={order.status}
-                            onChange={async (e) => {
-                              const next = e.target.value as ComponentOrderStatus;
-                              setComponentOrders((prev) =>
-                                prev.map((row) =>
-                                  row.orderId === order.orderId
-                                    ? { ...row, status: next }
-                                    : row
-                                )
-                              );
-                              await updateComponentOrderStatus(order.orderId, next);
-                            }}
-                            className="border border-gray-300 rounded-lg px-2 py-1 text-[11px] font-bold bg-white"
-                          >
-                            {[
-                              "Pending",
-                              "Packed",
-                              "Shipped",
-                              "Delivered",
-                              "Cancelled",
-                            ].map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => copyShippingLabel(order)}
-                            title="Copy shipping label"
-                            className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
-                          >
-                            {copiedId === order.orderId ? (
-                              <Check className="w-3.5 h-3.5 text-green-600" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
+                            <p className="text-[10px] text-gray-400">
+                              {order.customer_email}
+                            </p>
+                            {order.gstin && (
+                              <p className="text-[10px] font-mono text-[#24007a]">
+                                GST: {order.gstin}
+                              </p>
                             )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalTitle(`Delivery Order ${order.orderId}`);
-                              setModalData(order);
-                            }}
-                            title="View details"
-                            className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3 px-4 max-w-[240px] text-[11px] text-gray-700">
+                            <p>{addr.streetAddress || addr.line1 || ""}</p>
+                            {(addr.streetAddress2 || addr.line2) && (
+                              <p>{addr.streetAddress2 || addr.line2}</p>
+                            )}
+                            <p className="font-semibold text-gray-900">
+                              {addr.city || ""}, {addr.state || ""} -{" "}
+                              {addr.postcode || addr.pincode || ""}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 text-[11px]">
+                            {(order.order_items || []).map((item) => (
+                              <p key={item.id}>
+                                {item.name} × <strong>{item.quantity}</strong>
+                              </p>
+                            ))}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-black text-gray-900">
+                              ₹{Number(order.grand_total).toLocaleString("en-IN")}
+                            </p>
+                            <p className="text-[10px] text-green-700">
+                              Paid: ₹
+                              {Number(order.advance_paid).toLocaleString("en-IN")}
+                            </p>
+                            {Number(order.balance_due) > 0 && (
+                              <p className="text-[10px] text-amber-700 font-semibold">
+                                COD: ₹
+                                {Number(order.balance_due).toLocaleString("en-IN")}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <select
+                              value={order.fulfillment_status}
+                              onChange={(e) =>
+                                void updateOrderStatus(order.id, e.target.value)
+                              }
+                              className="border border-gray-300 rounded-lg px-2 py-1 text-[11px] font-bold bg-white"
+                            >
+                              {[
+                                "pending",
+                                "packed",
+                                "shipped",
+                                "delivered",
+                                "cancelled",
+                              ].map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => copyShippingLabel(order)}
+                              title="Copy Shipping Label"
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
+                            >
+                              {copiedId === order.order_number ? (
+                                <Check className="w-3.5 h-3.5 text-green-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalTitle(`Order ${order.order_number}`);
+                                setModalData(order);
+                              }}
+                              title="View Full Order"
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void editTracking("orders", order)}
+                              title="Add / edit courier tracking"
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
+                            >
+                              <Truck className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   {componentOrders.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-gray-400">
-                        No component orders yet.
+                      <td
+                        colSpan={7}
+                        className="py-10 text-center text-gray-400"
+                      >
+                        No store orders yet.
                       </td>
                     </tr>
                   )}
@@ -594,14 +873,13 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* PCB ORDERS TAB */}
         {activeTab === "pcb" && (
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase text-[10px]">
                   <tr>
-                    <th className="py-3 px-4">Order ID</th>
+                    <th className="py-3 px-4">Order Code</th>
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Gerber File</th>
                     <th className="py-3 px-4">Specs</th>
@@ -615,51 +893,68 @@ export default function AdminDashboardPage() {
                     .filter(
                       (o) =>
                         !q ||
-                        o.orderId.toLowerCase().includes(q) ||
-                        o.customerName.toLowerCase().includes(q) ||
-                        o.gerberFileName.toLowerCase().includes(q)
+                        o.order_code.toLowerCase().includes(q) ||
+                        o.customer_name.toLowerCase().includes(q) ||
+                        (o.gerber_file_name || "").toLowerCase().includes(q)
                     )
                     .map((order) => (
-                      <tr key={order.orderId} className="hover:bg-gray-50">
+                      <tr key={order.id} className="hover:bg-gray-50">
                         <td className="py-3 px-4 font-mono font-bold text-[#24007a]">
-                          {order.orderId}
+                          {order.order_code}
                         </td>
                         <td className="py-3 px-4">
                           <p className="font-bold text-gray-900">
-                            {order.customerName}
+                            {order.customer_name}
                           </p>
                           <p className="text-[10px] text-gray-500">
-                            {order.customerPhone}
+                            {order.customer_phone}
                           </p>
                         </td>
-                        <td className="py-3 px-4 truncate max-w-[150px]">
-                          {order.gerberFileName}
+                        <td className="py-3 px-4 max-w-[190px]">
+                          {order.gerber_bucket_path ? (
+                            <button
+                              type="button"
+                              onClick={() => void openFile(order.gerber_bucket_path)}
+                              title="Download Gerber file"
+                              className="inline-flex items-center gap-1.5 text-[#24007a] font-bold hover:text-[#ff6600] max-w-full"
+                            >
+                              <Download className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {order.gerber_file_name || "Download file"}
+                              </span>
+                            </button>
+                          ) : (
+                            <span
+                              className="block truncate text-gray-400"
+                              title="No file stored in Supabase Storage"
+                            >
+                              {order.gerber_file_name || "No file"}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
-                          {order.layers}-Layer • {order.lengthMm}×{order.widthMm}
-                          mm • {order.quantity} pcs
+                          {order.layers}-Layer • {order.length_mm}×
+                          {order.width_mm}mm • {order.quantity} pcs
                         </td>
                         <td className="py-3 px-4 font-black">
-                          ₹{order.totalPrice.toLocaleString("en-IN")}
+                          ₹{Number(order.total_price).toLocaleString("en-IN")}
                         </td>
                         <td className="py-3 px-4">
                           <select
                             value={order.status}
                             onChange={(e) =>
-                              updatePcbStatus(
-                                order.orderId,
-                                e.target.value as PCBOrderRecord["status"]
-                              )
+                              void updatePcbStatus(order.id, e.target.value)
                             }
                             className="border border-gray-300 rounded-lg px-2 py-1 text-[11px] font-bold bg-white"
                           >
                             {[
-                              "Pending",
-                              "In Review",
-                              "In Fabrication",
-                              "Quality Check",
-                              "Shipped",
-                              "Delivered",
+                              "pending_review",
+                              "quoted",
+                              "in_fabrication",
+                              "quality_check",
+                              "shipped",
+                              "delivered",
+                              "cancelled",
                             ].map((st) => (
                               <option key={st} value={st}>
                                 {st}
@@ -667,20 +962,28 @@ export default function AdminDashboardPage() {
                             ))}
                           </select>
                         </td>
-                        <td className="py-3 px-4 text-right space-x-2">
+                        <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => {
-                              setModalTitle(`PCB Order ${order.orderId}`);
+                              setModalTitle(`PCB Order ${order.order_code}`);
                               setModalData(order);
                             }}
                             className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
+                            <button
+                              type="button"
+                              onClick={() => void editTracking("pcb_orders", order)}
+                              title="Add / edit courier tracking"
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
+                            >
+                              <Truck className="w-3.5 h-3.5" />
+                            </button>
                           <button
                             type="button"
-                            onClick={() => deletePcbOrder(order.orderId)}
+                            onClick={() => void deletePcbOrder(order)}
                             className="p-1.5 rounded-lg border border-gray-200 text-red-500 hover:bg-red-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -690,7 +993,10 @@ export default function AdminDashboardPage() {
                     ))}
                   {pcbOrders.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-gray-400">
+                      <td
+                        colSpan={7}
+                        className="py-10 text-center text-gray-400"
+                      >
                         No PCB orders received yet.
                       </td>
                     </tr>
@@ -701,16 +1007,15 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* 3D PRINTS TAB */}
         {activeTab === "3d" && (
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase text-[10px]">
                   <tr>
-                    <th className="py-3 px-4">Order ID</th>
+                    <th className="py-3 px-4">Order Code</th>
                     <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">3D File</th>
+                    <th className="py-3 px-4">CAD File</th>
                     <th className="py-3 px-4">Material & Color</th>
                     <th className="py-3 px-4">Total</th>
                     <th className="py-3 px-4">Status</th>
@@ -722,50 +1027,68 @@ export default function AdminDashboardPage() {
                     .filter(
                       (o) =>
                         !q ||
-                        o.orderId.toLowerCase().includes(q) ||
-                        o.customerName.toLowerCase().includes(q) ||
-                        o.fileName.toLowerCase().includes(q)
+                        o.order_code.toLowerCase().includes(q) ||
+                        o.customer_name.toLowerCase().includes(q) ||
+                        (o.cad_file_name || "").toLowerCase().includes(q)
                     )
                     .map((order) => (
-                      <tr key={order.orderId} className="hover:bg-gray-50">
+                      <tr key={order.id} className="hover:bg-gray-50">
                         <td className="py-3 px-4 font-mono font-bold text-[#24007a]">
-                          {order.orderId}
+                          {order.order_code}
                         </td>
                         <td className="py-3 px-4">
                           <p className="font-bold text-gray-900">
-                            {order.customerName}
+                            {order.customer_name}
                           </p>
                           <p className="text-[10px] text-gray-500">
-                            {order.customerPhone}
+                            {order.customer_phone}
                           </p>
                         </td>
-                        <td className="py-3 px-4 truncate max-w-[150px]">
-                          {order.fileName}
+                        <td className="py-3 px-4 max-w-[190px]">
+                          {order.cad_bucket_path ? (
+                            <button
+                              type="button"
+                              onClick={() => void openFile(order.cad_bucket_path)}
+                              title="Download CAD file"
+                              className="inline-flex items-center gap-1.5 text-[#24007a] font-bold hover:text-[#ff6600] max-w-full"
+                            >
+                              <Download className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {order.cad_file_name || "Download file"}
+                              </span>
+                            </button>
+                          ) : (
+                            <span
+                              className="block truncate text-gray-400"
+                              title="No file stored in Supabase Storage"
+                            >
+                              {order.cad_file_name || "No file"}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
-                          {order.material} ({order.color}) • Qty: {order.quantity}
+                          {order.material} ({order.color}) • {order.infill_pct}% •
+                          Qty: {order.quantity}
                         </td>
                         <td className="py-3 px-4 font-black">
-                          ₹{order.totalPrice.toLocaleString("en-IN")}
+                          ₹{Number(order.total_price).toLocaleString("en-IN")}
                         </td>
                         <td className="py-3 px-4">
                           <select
                             value={order.status}
                             onChange={(e) =>
-                              update3DStatus(
-                                order.orderId,
-                                e.target.value as Print3DOrderRecord["status"]
-                              )
+                              void update3DStatus(order.id, e.target.value)
                             }
                             className="border border-gray-300 rounded-lg px-2 py-1 text-[11px] font-bold bg-white"
                           >
                             {[
-                              "Pending",
-                              "In Review",
-                              "Printing",
-                              "Quality Check",
-                              "Shipped",
-                              "Delivered",
+                              "pending_review",
+                              "quoted",
+                              "printing",
+                              "quality_check",
+                              "shipped",
+                              "delivered",
+                              "cancelled",
                             ].map((st) => (
                               <option key={st} value={st}>
                                 {st}
@@ -773,20 +1096,28 @@ export default function AdminDashboardPage() {
                             ))}
                           </select>
                         </td>
-                        <td className="py-3 px-4 text-right space-x-2">
+                        <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => {
-                              setModalTitle(`3D Print Order ${order.orderId}`);
+                              setModalTitle(`3D Print Order ${order.order_code}`);
                               setModalData(order);
                             }}
                             className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
+                            <button
+                              type="button"
+                              onClick={() => void editTracking("print_3d_orders", order)}
+                              title="Add / edit courier tracking"
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
+                            >
+                              <Truck className="w-3.5 h-3.5" />
+                            </button>
                           <button
                             type="button"
-                            onClick={() => delete3DOrder(order.orderId)}
+                            onClick={() => void delete3DOrder(order)}
                             className="p-1.5 rounded-lg border border-gray-200 text-red-500 hover:bg-red-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -796,7 +1127,10 @@ export default function AdminDashboardPage() {
                     ))}
                   {print3DOrders.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-gray-400">
+                      <td
+                        colSpan={7}
+                        className="py-10 text-center text-gray-400"
+                      >
                         No 3D print orders received yet.
                       </td>
                     </tr>
@@ -807,14 +1141,13 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* BATTERY QUOTES TAB */}
         {activeTab === "battery" && (
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase text-[10px]">
                   <tr>
-                    <th className="py-3 px-4">Request ID</th>
+                    <th className="py-3 px-4">Request Code</th>
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Pack Specs</th>
                     <th className="py-3 px-4">BMS</th>
@@ -828,44 +1161,44 @@ export default function AdminDashboardPage() {
                     .filter(
                       (o) =>
                         !q ||
-                        o.requestId.toLowerCase().includes(q) ||
-                        o.fullName.toLowerCase().includes(q) ||
-                        o.batteryChemistry.toLowerCase().includes(q)
+                        o.request_code.toLowerCase().includes(q) ||
+                        o.full_name.toLowerCase().includes(q) ||
+                        (o.battery_chemistry || "").toLowerCase().includes(q)
                     )
                     .map((req) => (
-                      <tr key={req.requestId} className="hover:bg-gray-50">
+                      <tr key={req.id} className="hover:bg-gray-50">
                         <td className="py-3 px-4 font-mono font-bold text-[#24007a]">
-                          {req.requestId}
+                          {req.request_code}
                         </td>
                         <td className="py-3 px-4">
-                          <p className="font-bold text-gray-900">{req.fullName}</p>
+                          <p className="font-bold text-gray-900">
+                            {req.full_name}
+                          </p>
                           <p className="text-[10px] text-gray-500">
-                            {req.contactNumber}
+                            {req.contact_number}
                           </p>
                         </td>
                         <td className="py-3 px-4">
-                          {req.batteryChemistry} • {req.nominalVoltage}V •{" "}
-                          {req.maxCapacityMah}mAh
+                          {req.battery_chemistry} • {req.nominal_voltage} •{" "}
+                          {req.max_capacity_mah}mAh
                         </td>
-                        <td className="py-3 px-4 font-bold">{req.needBms}</td>
+                        <td className="py-3 px-4 font-bold">{req.need_bms}</td>
                         <td className="py-3 px-4">{req.quantity}</td>
                         <td className="py-3 px-4">
                           <select
                             value={req.status}
                             onChange={(e) =>
-                              updateBatteryStatus(
-                                req.requestId,
-                                e.target.value as CustomBatteryRequest["status"]
-                              )
+                              void updateBatteryStatus(req.id, e.target.value)
                             }
                             className="border border-gray-300 rounded-lg px-2 py-1 text-[11px] font-bold bg-white"
                           >
                             {[
-                              "Pending Review",
-                              "Quoted",
-                              "Confirmed",
-                              "In Assembly",
-                              "Shipped",
+                              "pending_review",
+                              "quoted",
+                              "confirmed",
+                              "in_assembly",
+                              "shipped",
+                              "cancelled",
                             ].map((st) => (
                               <option key={st} value={st}>
                                 {st}
@@ -873,20 +1206,30 @@ export default function AdminDashboardPage() {
                             ))}
                           </select>
                         </td>
-                        <td className="py-3 px-4 text-right space-x-2">
+                        <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => {
-                              setModalTitle(`Battery Quote ${req.requestId}`);
+                              setModalTitle(`Battery Quote ${req.request_code}`);
                               setModalData(req);
                             }}
                             className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
+                            <button
+                              type="button"
+                              onClick={() => void editTracking("battery_quotes", req)}
+                              title="Add / edit courier tracking"
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:border-[#24007a]"
+                            >
+                              <Truck className="w-3.5 h-3.5" />
+                            </button>
                           <button
                             type="button"
-                            onClick={() => deleteBatteryOrder(req.requestId)}
+                            onClick={() =>
+                              void deleteBatteryOrder(req.id, req.request_code)
+                            }
                             className="p-1.5 rounded-lg border border-gray-200 text-red-500 hover:bg-red-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -896,8 +1239,11 @@ export default function AdminDashboardPage() {
                     ))}
                   {batteryOrders.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-gray-400">
-                        No custom battery requests received yet.
+                      <td
+                        colSpan={7}
+                        className="py-10 text-center text-gray-400"
+                      >
+                        No custom battery quotes received yet.
                       </td>
                     </tr>
                   )}
@@ -907,7 +1253,6 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* PRODUCTS TAB */}
         {activeTab === "products" && (
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-2xs">
             <div className="p-4 border-b border-gray-200 flex items-center justify-between">
@@ -951,7 +1296,7 @@ export default function AdminDashboardPage() {
                       </div>
                     </div>
                     <span className="font-black text-[#24007a] shrink-0">
-                      ₹{p.price.toLocaleString("en-IN")}
+                      ₹{Number(p.price).toLocaleString("en-IN")}
                     </span>
                   </div>
                 ))}
@@ -960,7 +1305,6 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
-      {/* DETAILS MODAL */}
       {modalData && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full max-h-[85vh] overflow-y-auto p-6 shadow-2xl border border-gray-200">

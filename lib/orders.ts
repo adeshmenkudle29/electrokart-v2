@@ -1,162 +1,210 @@
 import { supabase } from "@/lib/supabase";
 
-export interface OrderItemSnapshot {
-  id: string;
+export interface OrderItemInput {
+  productId?: string | null;
   sku: string;
   name: string;
-  price: number;
+  unitPrice: number;
   quantity: number;
-  image_url?: string;
 }
 
-export type ComponentOrderStatus =
-  | "Pending"
-  | "Packed"
-  | "Shipped"
-  | "Delivered"
-  | "Cancelled";
-
-export interface ComponentOrderRecord {
-  orderId: string;
-  createdAt: string;
-  status: ComponentOrderStatus;
-  paymentMethod: "Razorpay Full" | "25% Advance + 75% COD";
+export interface CreateOrderInput {
+  orderNumber: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  gstin?: string;
+  addressSnapshot: Record<string, any>;
+  shippingMethod: string;
+  paymentPlan: "full" | "partial_25";
+  paymentStatus: "pending" | "advance_paid" | "paid";
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
   subtotal: number;
-  shippingFee: number;
-  totalAmount: number;
+  shippingCost: number;
+  grandTotal: number;
   advancePaid: number;
   balanceDue: number;
-  customerName: string;
-  customerPhone: string;
-  alternatePhone: string;
-  customerEmail: string;
-  addressLine1: string;
-  addressLine2: string;
-  landmark: string;
-  city: string;
-  district: string;
-  state: string;
-  pincode: string;
-  gstNumber: string;
-  deliveryNotes: string;
-  items: OrderItemSnapshot[];
+  deliveryNotes?: string;
+  items: OrderItemInput[];
 }
 
-const STORAGE_KEY = "electrokart_component_orders";
+export async function createComponentOrder(input: CreateOrderInput) {
+  if (!supabase) return { ok: false, error: "Supabase not configured" };
 
-export function getLocalComponentOrders(): ComponentOrderRecord[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    return Array.isArray(raw) ? raw : [];
-  } catch (_) {
-    return [];
-  }
-}
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-export function saveLocalComponentOrders(orders: ComponentOrderRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
-  } catch (_) {}
-}
+  // The id is created here (not read back from the database), because customers
+  // are allowed to INSERT orders but not to SELECT them. Only the admin can read orders.
+  const orderId = crypto.randomUUID();
 
-export async function saveComponentOrder(
-  order: ComponentOrderRecord
-): Promise<{ savedToDb: boolean }> {
-  const existing = getLocalComponentOrders();
-  saveLocalComponentOrders([order, ...existing]);
-
-  if (!supabase) return { savedToDb: false };
-
-  const { error } = await supabase.from("orders").insert([
+  const { error: orderError } = await supabase.from("orders").insert([
     {
-      order_id: order.orderId,
-      status: order.status,
-      payment_method: order.paymentMethod,
-      subtotal: order.subtotal,
-      shipping_fee: order.shippingFee,
-      total_amount: order.totalAmount,
-      advance_paid: order.advancePaid,
-      balance_due: order.balanceDue,
-      customer_name: order.customerName,
-      customer_phone: order.customerPhone,
-      alternate_phone: order.alternatePhone,
-      customer_email: order.customerEmail,
-      address_line1: order.addressLine1,
-      address_line2: order.addressLine2,
-      landmark: order.landmark,
-      city: order.city,
-      district: order.district,
-      state: order.state,
-      pincode: order.pincode,
-      gst_number: order.gstNumber,
-      delivery_notes: order.deliveryNotes,
-      items: order.items,
+      id: orderId,
+      order_number: input.orderNumber,
+      user_id: user?.id ?? null,
+      customer_name: input.customerName,
+      customer_email: input.customerEmail,
+      customer_phone: input.customerPhone,
+      gstin: input.gstin || "",
+      address_snapshot: input.addressSnapshot,
+      shipping_method: input.shippingMethod,
+      payment_plan: input.paymentPlan,
+      payment_status: input.paymentStatus,
+      razorpay_order_id: input.razorpayOrderId ?? null,
+      razorpay_payment_id: input.razorpayPaymentId ?? null,
+      subtotal: input.subtotal,
+      shipping_cost: input.shippingCost,
+      grand_total: input.grandTotal,
+      advance_paid: input.advancePaid,
+      balance_due: input.balanceDue,
+      fulfillment_status: "pending",
+      delivery_notes: input.deliveryNotes || "",
     },
   ]);
 
-  return { savedToDb: !error };
+  if (orderError) {
+    return { ok: false, error: orderError.message || "Failed to save order" };
+  }
+
+  if (input.items.length > 0) {
+    const itemsPayload = input.items.map((item) => ({
+      order_id: orderId,
+      product_id: item.productId || null,
+      sku: item.sku,
+      name: item.name,
+      unit_price: item.unitPrice,
+      quantity: item.quantity,
+    }));
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .insert(itemsPayload);
+
+    if (itemsError) {
+      return { ok: false, error: itemsError.message, id: orderId };
+    }
+  }
+
+  return { ok: true, id: orderId };
 }
 
-export async function loadAllComponentOrders(): Promise<ComponentOrderRecord[]> {
-  const localOrders = getLocalComponentOrders();
+export async function createPcbOrder(payload: {
+  orderCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  gerberFileName: string;
+  gerberBucketPath?: string;
+  layers: number;
+  lengthMm: number;
+  widthMm: number;
+  quantity: number;
+  specs: Record<string, any>;
+  totalPrice: number;
+}) {
+  if (!supabase) return { ok: false, error: "Supabase not configured" };
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  if (!supabase) return localOrders;
+  const { error } = await supabase.from("pcb_orders").insert([
+    {
+      order_code: payload.orderCode,
+      user_id: user?.id ?? null,
+      customer_name: payload.customerName,
+      customer_phone: payload.customerPhone,
+      customer_email: payload.customerEmail || "",
+      gerber_file_name: payload.gerberFileName,
+      gerber_bucket_path: payload.gerberBucketPath ?? null,
+      layers: payload.layers,
+      length_mm: payload.lengthMm,
+      width_mm: payload.widthMm,
+      quantity: payload.quantity,
+      specs: payload.specs,
+      total_price: payload.totalPrice,
+      status: "pending_review",
+    },
+  ]);
 
-  const { data, error } = await supabase
-    .from("orders")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error || !data) return localOrders;
-
-  const dbOrders: ComponentOrderRecord[] = data.map((row: any) => ({
-    orderId: row.order_id,
-    createdAt: row.created_at
-      ? new Date(row.created_at).toLocaleString("en-IN", {
-          dateStyle: "medium",
-          timeStyle: "short",
-        })
-      : "",
-    status: row.status || "Pending",
-    paymentMethod: row.payment_method || "Razorpay Full",
-    subtotal: Number(row.subtotal || 0),
-    shippingFee: Number(row.shipping_fee || 0),
-    totalAmount: Number(row.total_amount || 0),
-    advancePaid: Number(row.advance_paid || 0),
-    balanceDue: Number(row.balance_due || 0),
-    customerName: row.customer_name || "",
-    customerPhone: row.customer_phone || "",
-    alternatePhone: row.alternate_phone || "",
-    customerEmail: row.customer_email || "",
-    addressLine1: row.address_line1 || "",
-    addressLine2: row.address_line2 || "",
-    landmark: row.landmark || "",
-    city: row.city || "",
-    district: row.district || "",
-    state: row.state || "",
-    pincode: row.pincode || "",
-    gstNumber: row.gst_number || "",
-    deliveryNotes: row.delivery_notes || "",
-    items: Array.isArray(row.items) ? row.items : [],
-  }));
-
-  const merged = new Map<string, ComponentOrderRecord>();
-  for (const o of [...dbOrders, ...localOrders]) {
-    if (!merged.has(o.orderId)) merged.set(o.orderId, o);
-  }
-  return Array.from(merged.values());
+  return { ok: !error, error: error?.message };
 }
 
-export async function updateComponentOrderStatus(
-  orderId: string,
-  status: ComponentOrderStatus
-) {
-  const updated = getLocalComponentOrders().map((o) =>
-    o.orderId === orderId ? { ...o, status } : o
-  );
-  saveLocalComponentOrders(updated);
+export async function create3DPrintOrder(payload: {
+  orderCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  cadFileName: string;
+  cadBucketPath?: string;
+  material: string;
+  color: string;
+  infillPct: number;
+  quantity: number;
+  specs: Record<string, any>;
+  totalPrice: number;
+}) {
+  if (!supabase) return { ok: false, error: "Supabase not configured" };
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  if (supabase) {
-    await supabase.from("orders").update({ status }).eq("order_id", orderId);
-  }
+  const { error } = await supabase.from("print_3d_orders").insert([
+    {
+      order_code: payload.orderCode,
+      user_id: user?.id ?? null,
+      customer_name: payload.customerName,
+      customer_phone: payload.customerPhone,
+      customer_email: payload.customerEmail || "",
+      cad_file_name: payload.cadFileName,
+      cad_bucket_path: payload.cadBucketPath ?? null,
+      material: payload.material,
+      color: payload.color,
+      infill_pct: payload.infillPct,
+      quantity: payload.quantity,
+      specs: payload.specs,
+      total_price: payload.totalPrice,
+      status: "pending_review",
+    },
+  ]);
+
+  return { ok: !error, error: error?.message };
+}
+
+export async function createBatteryQuote(payload: {
+  requestCode: string;
+  fullName: string;
+  contactNumber: string;
+  email?: string;
+  batteryChemistry: string;
+  nominalVoltage: string;
+  maxCapacityMah: number;
+  needBms: string;
+  quantity: number;
+  notes?: string;
+}) {
+  if (!supabase) return { ok: false, error: "Supabase not configured" };
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { error } = await supabase.from("battery_quotes").insert([
+    {
+      request_code: payload.requestCode,
+      user_id: user?.id ?? null,
+      full_name: payload.fullName,
+      contact_number: payload.contactNumber,
+      email: payload.email || "",
+      battery_chemistry: payload.batteryChemistry,
+      nominal_voltage: payload.nominalVoltage,
+      max_capacity_mah: payload.maxCapacityMah,
+      need_bms: payload.needBms,
+      quantity: payload.quantity,
+      notes: payload.notes || "",
+      status: "pending_review",
+    },
+  ]);
+
+  return { ok: !error, error: error?.message };
 }

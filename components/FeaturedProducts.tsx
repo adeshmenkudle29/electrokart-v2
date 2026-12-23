@@ -198,7 +198,7 @@ export default function FeaturedProducts() {
                     ₹{product.price.toLocaleString("en-IN")}
                   </span>
                   <span className="block text-[10px] text-gray-400">
-                    Incl. GST
+                    All taxes included
                   </span>
                 </div>
 

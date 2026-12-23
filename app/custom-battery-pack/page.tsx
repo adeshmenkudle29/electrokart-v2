@@ -1,4 +1,5 @@
 "use client";
+import { createBatteryQuote } from "@/lib/orders";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -210,7 +211,7 @@ export default function CustomBatteryPackPage() {
               </p>
               <p className="text-xs text-gray-600 mt-2">
                 For bulk orders or B2B inquiries, email:{" "}
-                <strong className="text-gray-900">sales@electrokart.in</strong>
+                <strong className="text-gray-900">support@electrokart.online</strong>
               </p>
               <p className="text-xs font-mono text-gray-500 mt-0.5">
                 SKU: 1424097
@@ -356,7 +357,7 @@ export default function CustomBatteryPackPage() {
                       onChange={(e) =>
                         setGstNumber(e.target.value.toUpperCase())
                       }
-                      placeholder="ENTER GSTIN (E.G., 27XXXXX0000C1Z5)"
+                      placeholder="GSTIN (OPTIONAL)"
                       className="w-full border border-gray-300 rounded-lg px-3 py-2 outline-none focus:border-[#24007a]"
                     />
                   </div>
@@ -590,7 +591,7 @@ export default function CustomBatteryPackPage() {
               <div className="bg-white border border-gray-200 rounded-xl p-3">
                 <ShieldCheck className="w-5 h-5 text-[#24007a] mx-auto mb-1" />
                 <p className="text-[10px] font-bold text-gray-800 leading-tight">
-                  15 Days Warranty Against Sealed Product
+                  2-Day Claim Window for DOA / Damaged Items
                 </p>
               </div>
               <div className="bg-white border border-gray-200 rounded-xl p-3">
@@ -602,7 +603,7 @@ export default function CustomBatteryPackPage() {
               <div className="bg-white border border-gray-200 rounded-xl p-3 col-span-2 sm:col-span-1">
                 <Banknote className="w-5 h-5 text-[#24007a] mx-auto mb-1" />
                 <p className="text-[11px] font-bold text-gray-800">
-                  Cash on Delivery*
+                  COD with Advance Payment*
                 </p>
               </div>
             </div>

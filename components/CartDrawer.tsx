@@ -4,6 +4,7 @@ import React from "react";
 import { useShop } from "@/context/ShopContext";
 import { X, Trash2, ShoppingCart, MessageCircle, Box } from "lucide-react";
 import Link from "next/link";
+import { BUSINESS, SHIPPING } from "@/lib/site";
 
 export default function CartDrawer() {
   const { cart, isCartOpen, setIsCartOpen, updateCartQuantity, removeFromCart, cartSubtotal, cartCount } = useShop();
@@ -11,7 +12,7 @@ export default function CartDrawer() {
   if (!isCartOpen) return null;
 
   const totalWeight = cart.reduce((acc, item) => acc + (item.weightGrams || 79) * item.quantity, 0);
-  const freeShippingThreshold = 999;
+  const freeShippingThreshold = SHIPPING.freeAbove;
   const difference = freeShippingThreshold - cartSubtotal;
 
   return (
@@ -131,7 +132,7 @@ export default function CartDrawer() {
 </Link>
 
           <a
-            href="https://wa.me/9118002666123"
+            href={`https://wa.me/${BUSINESS.phoneIntl}`}
             target="_blank"
             rel="noreferrer"
             className="w-full bg-[#25d366] hover:bg-[#20ba5a] text-white text-xs font-bold py-2 rounded-md flex items-center justify-center gap-1.5 transition"

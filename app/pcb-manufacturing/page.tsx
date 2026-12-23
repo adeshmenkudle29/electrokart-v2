@@ -1,4 +1,6 @@
 "use client";
+import { supabase } from "@/lib/supabase";
+import { createPcbOrder } from "@/lib/orders";
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
@@ -17,6 +19,32 @@ import {
   ShoppingCart,
 } from "lucide-react";
 import { useShop } from "@/context/ShopContext";
+import { BUSINESS } from "@/lib/site";
+
+// Uploads the customer's file to the private "customer-uploads" bucket.
+// Returns the path inside the bucket (saved in the order so the admin can download it).
+async function uploadCustomerFile(
+  file: File,
+  folderName: string,
+  orderCode: string
+): Promise<{ path?: string; error?: string }> {
+  if (!supabase) return { error: "Supabase is not configured." };
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const owner = user?.id || "guest";
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const path = `${folderName}/${owner}/${orderCode}/${safeName}`;
+
+  const { error } = await supabase.storage
+    .from("customer-uploads")
+    .upload(path, file, { upsert: false });
+
+  if (error) return { error: error.message };
+  return { path };
+}
 
 export interface PCBOrderRecord {
   orderId: string;
@@ -83,6 +111,7 @@ export default function PCBManufacturingPage() {
     name: string;
     size: string;
   } | null>(null);
+  const [gerberRaw, setGerberRaw] = useState<File | null>(null);
 
   // 1. PCB Details
   const [baseMaterial] = useState("FR-4");
@@ -174,7 +203,15 @@ export default function PCBManufacturingPage() {
 
     const baseSetup = 350 * layerMultiplier;
     const boardMaterialCost = areaSqCm * 0.45 * quantity * layerMultiplier;
-    const extraFees =
+    // Option fees are flat for small jobs (up to 500 cm2 of board in total, which is
+    // five 100x100mm boards) and grow gradually for bigger jobs, so large orders are
+    // not under-priced. Tune FEE_SCALE_REF_CM2 / the square root using your real costs.
+    const FEE_SCALE_REF_CM2 = 500;
+    const feeScale = Math.max(
+      1,
+      Math.sqrt((areaSqCm * quantity) / FEE_SCALE_REF_CM2)
+    );
+    const optionFees =
       finishFee +
       colorFee +
       thicknessFee +
@@ -182,8 +219,8 @@ export default function PCBManufacturingPage() {
       goldFingersFee +
       castellatedFee +
       electricalTestFee +
-      edgeRoundingFee +
-      (differentDesign - 1) * 350;
+      edgeRoundingFee;
+    const extraFees = optionFees * feeScale + (differentDesign - 1) * 350;
 
     const total = Math.round(baseSetup + boardMaterialCost + extraFees);
     const unit = Number((total / quantity).toFixed(2));
@@ -209,77 +246,94 @@ export default function PCBManufacturingPage() {
     if (!file) return;
     const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
     setGerberFile({ name: file.name, size: `${sizeMB} MB` });
+    setGerberRaw(file);
     setPriceCalculated(true);
   };
 
-  const handleConfirmPCBOrder = (e: React.FormEvent) => {
-    e.preventDefault();
-    const newOrder: PCBOrderRecord = {
-      orderId: `PCB-${Math.floor(100000 + Math.random() * 900000)}`,
-      createdAt: new Date().toLocaleString("en-IN", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }),
-      status: "Pending",
-      customerName: customerName.trim(),
-      customerEmail: customerEmail.trim(),
-      customerPhone: customerPhone.trim(),
-      gerberFileName: gerberFile?.name || "gerber_not_uploaded.zip",
-      gerberFileSize: gerberFile?.size || "0 MB",
-      baseMaterial,
-      layers,
-      lengthMm,
-      widthMm,
-      quantity,
-      productType,
-      outerEdgeRounding,
-      differentDesign,
-      deliveryFormat,
-      thickness,
-      pcbColor,
-      materialType,
-      silkscreen,
-      surfaceFinish,
-      outerCopperWeight,
-      viaCovering,
-      minTrackSpacing,
-      minHoleSize,
-      boardOutlineTolerance,
-      confirmOrderNumber,
-      electricalTest,
-      goldFingers,
-      castellatedHoles,
-      edgePlating,
-      appearanceQuality,
-      silkscreenTech,
-      remark,
-      unitPrice: pricing.unit,
-      totalPrice: pricing.total,
-    };
+const handleConfirmPCBOrder = async (e: React.FormEvent) => {
+  e.preventDefault();
 
-    try {
-      const existing = JSON.parse(
-        localStorage.getItem("electrokart_pcb_orders") || "[]"
-      );
-      localStorage.setItem(
-        "electrokart_pcb_orders",
-        JSON.stringify([newOrder, ...existing])
-      );
-    } catch (_) {}
+  const orderCode = `PCB-${Math.floor(100000 + Math.random() * 900000)}`;
+  const gerberFileName = gerberFile?.name || "gerber_not_uploaded.zip";
+  let gerberBucketPath: string | undefined = undefined;
+  if (gerberRaw) {
+    const up = await uploadCustomerFile(gerberRaw, "pcb", orderCode);
+    if (up.error) {
+      alert(`Gerber file upload failed: ${up.error}`);
+      return;
+    }
+    gerberBucketPath = up.path;
+  }
 
-    // Also add custom PCB order item to Cart so user can check out directly
-    addToCart({
-      id: newOrder.orderId,
-      sku: newOrder.orderId,
-      name: `Custom PCB (${layers}-Layer, ${lengthMm}×${widthMm}mm, ${quantity} pcs, ${pcbColor})`,
-      price: pricing.total,
-      image_url:
-        "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=200&q=80",
-    });
 
-    setShowOrderModal(false);
-    setOrderSubmitted(newOrder);
+  const specsPayload = {
+    baseMaterial,
+    layers,
+    lengthMm,
+    widthMm,
+    quantity,
+    productType,
+    outerEdgeRounding,
+    differentDesign,
+    deliveryFormat,
+    thickness,
+    pcbColor,
+    materialType,
+    silkscreen,
+    surfaceFinish,
+    outerCopperWeight,
+    viaCovering,
+    minTrackSpacing,
+    minHoleSize,
+    boardOutlineTolerance,
+    confirmOrderNumber,
+    electricalTest,
+    goldFingers,
+    castellatedHoles,
+    edgePlating,
+    appearanceQuality,
+    silkscreenTech,
+    remark,
+    unitPrice: pricing.unit,
+    gerberFileSize: gerberFile?.size || 0,
   };
+
+  const dbResult = await createPcbOrder({
+    orderCode,
+    customerName: customerName.trim(),
+    customerPhone: customerPhone.trim(),
+    customerEmail: customerEmail.trim(),
+    gerberFileName,
+    gerberBucketPath,
+    layers: Number(layers) || 2,
+    lengthMm: Number(lengthMm) || 100,
+    widthMm: Number(widthMm) || 100,
+    quantity: Number(quantity) || 5,
+    specs: specsPayload,
+    totalPrice: Number(pricing.total) || 0,
+  });
+
+  if (!dbResult.ok) {
+    alert(dbResult.error || "Could not save PCB order to Supabase.");
+    return;
+  }
+
+  addToCart({
+    id: orderCode,
+    sku: orderCode,
+    name: `Custom PCB (${layers}-Layer, ${lengthMm}x${widthMm}mm, ${quantity} pcs, ${pcbColor})`,
+    price: pricing.total,
+    image_url:
+      "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=200&q=80",
+  });
+
+  setShowOrderModal(false);
+  setOrderSubmitted({
+    orderId: orderCode,
+    totalPrice: pricing.total,
+  } as any);
+};
+
 
   return (
     <div className="min-h-screen bg-[#f8f9fa] font-sans pb-16">
@@ -459,7 +513,7 @@ export default function PCBManufacturingPage() {
                       max={1000}
                       value={lengthMm}
                       onChange={(e) =>
-                        setLengthMm(Math.max(10, Number(e.target.value)))
+                        setLengthMm(Math.min(1000, Math.max(10, Number(e.target.value))))
                       }
                       className="w-24 border border-gray-300 rounded-lg px-3 py-2 outline-none focus:border-[#24007a]"
                     />
@@ -470,7 +524,7 @@ export default function PCBManufacturingPage() {
                       max={1000}
                       value={widthMm}
                       onChange={(e) =>
-                        setWidthMm(Math.max(10, Number(e.target.value)))
+                        setWidthMm(Math.min(1000, Math.max(10, Number(e.target.value))))
                       }
                       className="w-24 border border-gray-300 rounded-lg px-3 py-2 outline-none focus:border-[#24007a]"
                     />
@@ -806,7 +860,7 @@ export default function PCBManufacturingPage() {
                 <Headphones className="w-6 h-6 text-[#24007a] mx-auto mb-1.5" />
                 <p className="text-xs font-bold text-gray-900">Need Support?</p>
                 <span className="text-[11px] text-[#ff6600] font-semibold">
-                  1800 266 6123
+                  {BUSINESS.phone}
                 </span>
               </div>
               <div className="bg-white border border-gray-200 rounded-xl p-4">
@@ -893,7 +947,7 @@ export default function PCBManufacturingPage() {
                 {activeTab === "qa" && (
                   <p>
                     Have a question about Gerber export from KiCad, Eagle, or
-                    Altium? Contact our support team at 1800 266 6123.
+                    Altium? Contact our support team at {BUSINESS.phone}.
                   </p>
                 )}
               </div>

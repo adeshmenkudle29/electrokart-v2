@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { Trash2, ShoppingCart, ChevronRight, Heart } from "lucide-react";
 
-import Footer from "@/components/Footer";
+
 import { useShop } from "@/context/ShopContext";
 
 export default function WishlistPage() {
@@ -143,7 +143,7 @@ export default function WishlistPage() {
         )}
       </div>
 
-      <Footer />
+    
     </main>
   );
 }

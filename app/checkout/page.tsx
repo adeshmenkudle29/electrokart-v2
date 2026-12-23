@@ -1,9 +1,4 @@
 "use client";
-import {
-  saveComponentOrder,
-  type ComponentOrderRecord,
-} from "@/lib/orders";
-
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
@@ -22,6 +17,8 @@ import {
   Info,
 } from "lucide-react";
 import { useShop } from "@/context/ShopContext";
+import { createComponentOrder } from "@/lib/orders";
+import { BUSINESS, ADDRESS_IS_SET, SHIPPING, PAYMENT_TERMS } from "@/lib/site";
 
 declare global {
   interface Window {
@@ -74,24 +71,22 @@ interface ConfirmedOrder {
   paymentMethodLabel: string;
 }
 
+// Percentage of the order already paid online (used on the confirmation / receipt)
+const paidPct = (o: { amountPaidNow: number; grandTotal: number }) =>
+  Math.round((o.amountPaidNow / (o.grandTotal || 1)) * 100);
+
 const SHIPPING_METHODS: ShippingOption[] = [
   {
-    id: "bluedart",
-    name: "Bluedart Air",
-    eta: "Delivery in 3 to 5 working days",
-    price: 149,
-  },
-  {
     id: "standard",
-    name: "Standard Shipping",
-    eta: "Delivery in 5 to 7 working days",
-    price: 0,
+    name: `Standard Delivery (${SHIPPING.courier})`,
+    eta: `Dispatch within ${SHIPPING.dispatchHours} hours • Delivery in ${SHIPPING.standardDays} working days`,
+    price: SHIPPING.standardCharge,
   },
   {
-    id: "delhivery",
-    name: "Delhivery",
-    eta: "Delivery in 5 to 8 working days",
-    price: 0,
+    id: "fast",
+    name: `Fast Delivery (${SHIPPING.courier})`,
+    eta: `Dispatch within ${SHIPPING.dispatchHours} hours • Delivery in ${SHIPPING.fastDays} working days`,
+    price: SHIPPING.fastCharge,
   },
 ];
 
@@ -116,20 +111,17 @@ const INDIAN_STATES = [
 export default function CheckoutPage() {
   const { cart, cartSubtotal, clearCart } = useShop();
 
-  // 1. Auth / Login Gate State
   const [user, setUser] = useState<{ name: string; email: string } | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [loginName, setLoginName] = useState("");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
 
-  // 2. Addresses State
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
   const [isEditingAddress, setIsEditingAddress] = useState<boolean>(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  // Address Form Fields
   const [formData, setFormData] = useState<Omit<SavedAddress, "id">>({
     firstName: "",
     lastName: "",
@@ -144,20 +136,14 @@ export default function CheckoutPage() {
     phone: "",
   });
 
-  // 3. Shipping, Payment Plan & Billing Summary State
   const [selectedShippingId, setSelectedShippingId] = useState<string>("standard");
   const [paymentPlan, setPaymentPlan] = useState<"full" | "partial_25">("full");
   const [summaryOpen, setSummaryOpen] = useState<boolean>(true);
-  const [agreedTerms, setAgreedTerms] = useState<boolean>(true);
+  const [agreedTerms, setAgreedTerms] = useState<boolean>(false);
   const [whatsappUpdates, setWhatsappUpdates] = useState<boolean>(false);
-
-  // 4. Official Razorpay Processing State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
-
-  // 5. Confirmed Order & Invoice State
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(null);
 
-  // Load user & saved addresses from localStorage
   useEffect(() => {
     try {
       const savedUser = localStorage.getItem("electrokart_user");
@@ -191,7 +177,6 @@ export default function CheckoutPage() {
     setAuthChecked(true);
   }, []);
 
-  // Load official Razorpay checkout.js SDK
   useEffect(() => {
     const existingScript = document.querySelector(
       'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
@@ -285,13 +270,22 @@ export default function CheckoutPage() {
 
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) || null;
   const selectedShipping =
-    SHIPPING_METHODS.find((s) => s.id === selectedShippingId) || SHIPPING_METHODS[1];
+    SHIPPING_METHODS.find((s) => s.id === selectedShippingId) || SHIPPING_METHODS[0];
 
-  const shippingCharge = selectedShipping.price;
+  // Standard delivery is free on orders of the free-delivery limit or more
+  const shippingCharge =
+    selectedShipping.id === "standard" && cartSubtotal >= SHIPPING.freeAbove
+      ? 0
+      : selectedShipping.price;
   const grandTotal = cartSubtotal + shippingCharge;
 
-  // 25% Advance vs 100% Full Payment Calculations
-  const advanceAmount = Number((grandTotal * 0.25).toFixed(2));
+  // Custom PCB / 3D print orders need a bigger advance than normal COD orders
+  const hasCustomItems = cart.some((i) => /^(PCB|3DP|3D)/i.test(i.sku));
+  const advancePct = hasCustomItems
+    ? PAYMENT_TERMS.customAdvancePct
+    : PAYMENT_TERMS.codAdvancePct;
+  const balancePct = 100 - advancePct;
+  const advanceAmount = Number(((grandTotal * advancePct) / 100).toFixed(2));
   const payableNow = paymentPlan === "partial_25" ? advanceAmount : grandTotal;
   const balanceDueOnDelivery =
     paymentPlan === "partial_25"
@@ -300,9 +294,11 @@ export default function CheckoutPage() {
 
   const pointsEarned = Math.floor(grandTotal / 100);
 
-  // Finalize Order & Save to Order History
-    // Finalize Order & Save to Order History + Supabase Admin Orders
-  const finalizeOrder = (paymentId: string, methodLabel: string) => {
+  const finalizeOrder = async (
+    paymentId: string,
+    methodLabel: string,
+    razorpayOrderId?: string
+  ) => {
     if (!selectedAddress) return;
 
     const orderNumber = `EK-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -310,6 +306,37 @@ export default function CheckoutPage() {
       dateStyle: "medium",
       timeStyle: "short",
     });
+
+    const dbResult = await createComponentOrder({
+      orderNumber,
+      customerName: `${selectedAddress.firstName} ${selectedAddress.lastName}`.trim(),
+      customerEmail: selectedAddress.email,
+      customerPhone: selectedAddress.phone,
+      gstin: selectedAddress.gst || "",
+      addressSnapshot: selectedAddress,
+      shippingMethod: selectedShipping.name,
+      paymentPlan,
+      paymentStatus: paymentPlan === "partial_25" ? "advance_paid" : "paid",
+      razorpayOrderId,
+      razorpayPaymentId: paymentId,
+      subtotal: cartSubtotal,
+      shippingCost: shippingCharge,
+      grandTotal,
+      advancePaid: payableNow,
+      balanceDue: balanceDueOnDelivery,
+      deliveryNotes: whatsappUpdates ? "WhatsApp updates requested" : "",
+      items: cart.map((item) => ({
+        productId: item.id,
+        sku: item.sku,
+        name: item.name,
+        unitPrice: item.price,
+        quantity: item.quantity,
+      })),
+    });
+
+    if (!dbResult.ok) {
+      console.error("Supabase order save warning:", dbResult.error);
+    }
 
     const orderRecord: ConfirmedOrder = {
       orderNumber,
@@ -344,54 +371,11 @@ export default function CheckoutPage() {
       );
     } catch (_) {}
 
-    const adminRecord: ComponentOrderRecord = {
-      orderId: orderNumber,
-      createdAt: dateStr,
-      status: "Pending",
-      paymentMethod:
-        paymentPlan === "partial_25"
-          ? "25% Advance + 75% COD"
-          : "Razorpay Full",
-      subtotal: cartSubtotal,
-      shippingFee: shippingCharge,
-      totalAmount: grandTotal,
-      advancePaid: payableNow,
-      balanceDue: balanceDueOnDelivery,
-      customerName:
-        `${selectedAddress.firstName} ${selectedAddress.lastName}`.trim(),
-      customerPhone: selectedAddress.phone,
-      alternatePhone: "",
-      customerEmail: selectedAddress.email,
-      addressLine1: selectedAddress.streetAddress,
-      addressLine2: selectedAddress.streetAddress2 || "",
-      landmark: selectedAddress.companyName || "",
-      city: selectedAddress.city,
-      district: "",
-      state: selectedAddress.state,
-      pincode: selectedAddress.postcode,
-      gstNumber: selectedAddress.gst || "",
-      deliveryNotes: `Ref: ${paymentId} • Courier: ${selectedShipping.name} (${methodLabel})${
-        whatsappUpdates ? " • WhatsApp Updates: Yes" : ""
-      }`,
-      items: cart.map((item) => ({
-        id: item.id,
-        sku: item.sku,
-        name: item.name,
-        price: item.price,
-        quantity: item.quantity,
-        image_url: item.image_url,
-      })),
-    };
-
-    void saveComponentOrder(adminRecord);
-
     setConfirmedOrder(orderRecord);
     setIsProcessing(false);
     clearCart();
   };
 
-
-  // Trigger Official Razorpay Gateway Window with payableNow (25% or 100%)
   const handlePlaceOrder = async () => {
     if (!selectedAddress) {
       alert("Please select or save a Billing Address first.");
@@ -399,7 +383,7 @@ export default function CheckoutPage() {
       return;
     }
     if (!agreedTerms) {
-      alert("Please agree to the website Terms of Conditions.");
+      alert("Please accept the Terms of Service, Shipping Policy and Cancellation & Refund Policy to continue.");
       return;
     }
     if (cart.length === 0) {
@@ -435,10 +419,10 @@ export default function CheckoutPage() {
         key: orderData.keyId,
         amount: orderData.amount,
         currency: orderData.currency,
-        name: "ELECTROKART.IN",
+        name: "ElectroKart",
         description:
           paymentPlan === "partial_25"
-            ? "25% Advance Order Confirmation (75% COD)"
+            ? `${advancePct}% Advance Order Confirmation (${balancePct}% COD)`
             : "Full Payment - Electronics & IoT Components",
         order_id: orderData.orderId,
         prefill: {
@@ -448,7 +432,7 @@ export default function CheckoutPage() {
         },
         notes: {
           payment_plan:
-            paymentPlan === "partial_25" ? "25% Advance + 75% COD" : "100% Prepaid",
+            paymentPlan === "partial_25" ? `${advancePct}% Advance + ${balancePct}% COD` : "100% Prepaid",
           shipping_method: selectedShipping.name,
           city: selectedAddress.city,
         },
@@ -456,11 +440,12 @@ export default function CheckoutPage() {
           color: "#24007a",
         },
         handler: function (response: any) {
-          finalizeOrder(
+          void finalizeOrder(
             response.razorpay_payment_id,
             paymentPlan === "partial_25"
-              ? "Razorpay (25% Advance Paid + 75% COD)"
-              : "Razorpay (100% Prepaid)"
+              ? `Razorpay (${advancePct}% Advance Paid + ${balancePct}% COD)`
+              : "Razorpay (100% Prepaid)",
+            orderData.orderId
           );
         },
         modal: {
@@ -486,21 +471,16 @@ export default function CheckoutPage() {
     }
   };
 
-  // Print / Save Tax Invoice as PDF
   const handleDownloadBill = () => {
     window.print();
   };
 
   if (!authChecked) return null;
 
-  // ============================================================================
-  // VIEW A: ORDER CONFIRMED & DOWNLOADABLE GST INVOICE
-  // ============================================================================
   if (confirmedOrder) {
     return (
       <div className="min-h-screen bg-[#f8f9fa] py-10 px-4 sm:px-8 font-sans">
         <div className="max-w-3xl mx-auto">
-          {/* Confirmation Banner */}
           <div className="bg-white border border-green-200 rounded-2xl p-6 sm:p-8 shadow-sm text-center mb-6 print:hidden">
             <div className="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
               <CheckCircle2 className="w-10 h-10" />
@@ -517,11 +497,11 @@ export default function CheckoutPage() {
               .{" "}
               {confirmedOrder.paymentPlan === "partial_25" ? (
                 <>
-                  Your 25% advance of{" "}
+                  Your {paidPct(confirmedOrder)}% advance of{" "}
                   <strong className="text-green-700">
                     ₹{confirmedOrder.amountPaidNow.toFixed(2)}
                   </strong>{" "}
-                  is verified. Please pay the remaining 75% balance of{" "}
+                  is verified. Please pay the remaining {100 - paidPct(confirmedOrder)}% balance of{" "}
                   <strong className="text-amber-700">
                     ₹{confirmedOrder.balanceDueOnDelivery.toFixed(2)}
                   </strong>{" "}
@@ -560,7 +540,7 @@ export default function CheckoutPage() {
                 className="bg-[#24007a] hover:bg-[#1a0059] text-white text-xs font-bold px-6 py-3 rounded-xl flex items-center gap-2 transition shadow-sm"
               >
                 <Download className="w-4 h-4" />
-                <span>Download Tax Invoice / Bill (PDF)</span>
+                <span>Download Order Receipt (PDF)</span>
               </button>
 
               <Link
@@ -573,7 +553,6 @@ export default function CheckoutPage() {
             </div>
           </div>
 
-          {/* Printable Tax Invoice / Bill */}
           <div
             id="printable-invoice"
             className="bg-white border border-gray-200 rounded-2xl p-6 sm:p-10 shadow-sm"
@@ -585,14 +564,15 @@ export default function CheckoutPage() {
                     ⚡
                   </div>
                   <span className="text-xl font-black text-[#ff6600]">
-                    ELECTRO<span className="text-[#24007a]">KART</span>.IN
+                    ELECTRO<span className="text-[#24007a]">KART</span>
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 mt-2">
-                  GSTIN: 27AABCE4419M1Z5 • Support: 1800 266 6123
+                  {BUSINESS.email} • {BUSINESS.phone}
                 </p>
                 <p className="text-xs text-gray-500">
-                  Pune, Maharashtra, India - 411001
+                  {BUSINESS.domain}
+                  {ADDRESS_IS_SET ? ` • ${BUSINESS.address}` : ""}
                 </p>
               </div>
 
@@ -605,22 +585,19 @@ export default function CheckoutPage() {
                   }`}
                 >
                   {confirmedOrder.paymentPlan === "partial_25"
-                    ? "25% ADVANCE PAID • 75% COD"
-                    : "PAID IN FULL • TAX INVOICE"}
+                    ? `${paidPct(confirmedOrder)}% ADVANCE PAID • ${100 - paidPct(confirmedOrder)}% COD`
+                    : "PAID IN FULL"}
                 </span>
                 <p className="text-xs font-bold text-gray-900 mt-2">
-                  Invoice #: INV-{confirmedOrder.orderNumber}
+                  Order #: {confirmedOrder.orderNumber}
                 </p>
-                <p className="text-xs text-gray-500">
-                  Date: {confirmedOrder.date}
-                </p>
+                <p className="text-xs text-gray-500">Date: {confirmedOrder.date}</p>
                 <p className="text-xs text-gray-500">
                   Payment Ref: {confirmedOrder.paymentId}
                 </p>
               </div>
             </div>
 
-            {/* Billed To & Shipping Info */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 py-6 border-b border-gray-200 text-xs">
               <div>
                 <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">
@@ -640,19 +617,13 @@ export default function CheckoutPage() {
                   {confirmedOrder.customer.streetAddress2}
                 </p>
                 <p className="text-gray-600">
-                  {confirmedOrder.customer.city},{" "}
-                  {confirmedOrder.customer.state} -{" "}
+                  {confirmedOrder.customer.city}, {confirmedOrder.customer.state} -{" "}
                   {confirmedOrder.customer.postcode}
                 </p>
                 <p className="text-gray-600 mt-1">
                   Phone: +91 {confirmedOrder.customer.phone} • Email:{" "}
                   {confirmedOrder.customer.email}
                 </p>
-                {confirmedOrder.customer.gst && (
-                  <p className="text-gray-800 font-semibold mt-0.5">
-                    Customer GSTIN: {confirmedOrder.customer.gst}
-                  </p>
-                )}
               </div>
 
               <div className="sm:text-right">
@@ -662,9 +633,7 @@ export default function CheckoutPage() {
                 <p className="font-bold text-gray-900">
                   Courier: {confirmedOrder.shippingMethod.name}
                 </p>
-                <p className="text-gray-600">
-                  {confirmedOrder.shippingMethod.eta}
-                </p>
+                <p className="text-gray-600">{confirmedOrder.shippingMethod.eta}</p>
                 <p className="text-gray-600 mt-2">
                   Mode:{" "}
                   <span className="font-semibold text-gray-900">
@@ -677,7 +646,6 @@ export default function CheckoutPage() {
               </div>
             </div>
 
-            {/* Itemized Components Table */}
             <div className="py-6 overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -686,7 +654,7 @@ export default function CheckoutPage() {
                     <th className="py-2.5 pr-3">Component / SKU</th>
                     <th className="py-2.5 text-center">Qty</th>
                     <th className="py-2.5 text-right">Unit Price</th>
-                    <th className="py-2.5 text-right">Total (Incl. GST)</th>
+                    <th className="py-2.5 text-right">Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -702,9 +670,7 @@ export default function CheckoutPage() {
                       <td className="py-3 text-center font-semibold">
                         {item.quantity}
                       </td>
-                      <td className="py-3 text-right">
-                        ₹{item.price.toFixed(2)}
-                      </td>
+                      <td className="py-3 text-right">₹{item.price.toFixed(2)}</td>
                       <td className="py-3 text-right font-bold text-gray-900">
                         ₹{(item.price * item.quantity).toFixed(2)}
                       </td>
@@ -714,7 +680,6 @@ export default function CheckoutPage() {
               </table>
             </div>
 
-            {/* Totals Breakdown */}
             <div className="border-t border-gray-200 pt-4 flex justify-end">
               <div className="w-full sm:w-80 space-y-2 text-xs">
                 <div className="flex justify-between text-gray-600">
@@ -729,16 +694,6 @@ export default function CheckoutPage() {
                     ₹{confirmedOrder.shippingCost.toFixed(2)}
                   </span>
                 </div>
-                <div className="flex justify-between text-gray-500 text-[11px]">
-                  <span>Included GST (18%):</span>
-                  <span>
-                    ₹
-                    {(
-                      confirmedOrder.grandTotal -
-                      confirmedOrder.grandTotal / 1.18
-                    ).toFixed(2)}
-                  </span>
-                </div>
                 <div className="flex justify-between font-bold text-gray-900 border-t border-gray-200 pt-2">
                   <span>Order Grand Total:</span>
                   <span>₹{confirmedOrder.grandTotal.toFixed(2)}</span>
@@ -746,14 +701,14 @@ export default function CheckoutPage() {
                 <div className="flex justify-between text-sm font-black text-green-600 pt-1">
                   <span>
                     Amount Paid Online (
-                    {confirmedOrder.paymentPlan === "partial_25" ? "25%" : "100%"}
+                    {paidPct(confirmedOrder)}%
                     ):
                   </span>
                   <span>₹{confirmedOrder.amountPaidNow.toFixed(2)}</span>
                 </div>
                 {confirmedOrder.balanceDueOnDelivery > 0 && (
                   <div className="flex justify-between text-sm font-black text-amber-600 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-200">
-                    <span>Balance Payable on Delivery (75%):</span>
+                    <span>Balance Payable on Delivery ({100 - paidPct(confirmedOrder)}%):</span>
                     <span>₹{confirmedOrder.balanceDueOnDelivery.toFixed(2)}</span>
                   </div>
                 )}
@@ -765,9 +720,6 @@ export default function CheckoutPage() {
     );
   }
 
-  // ============================================================================
-  // VIEW B: LOGIN REQUIRED BEFORE CHECKOUT
-  // ============================================================================
   if (!user) {
     return (
       <div className="min-h-[80vh] bg-[#f8f9fa] flex items-center justify-center px-4 py-12 font-sans">
@@ -779,8 +731,8 @@ export default function CheckoutPage() {
             Sign in to Complete Checkout
           </h1>
           <p className="text-xs text-gray-500 mt-1 mb-6">
-            Please log in to access your saved delivery addresses, reward
-            points, and GST billing details.
+            Please log in to access your saved delivery addresses and
+            reward points.
           </p>
 
           <form onSubmit={handleQuickLogin} className="space-y-4">
@@ -848,12 +800,8 @@ export default function CheckoutPage() {
     );
   }
 
-  // ============================================================================
-  // VIEW C: MAIN CHECKOUT PAGE
-  // ============================================================================
   return (
     <div className="min-h-screen bg-[#f8f9fa] font-sans pb-16">
-      {/* Circuit Banner Header */}
       <div className="bg-gradient-to-r from-[#eef2f7] via-[#f5f7fa] to-[#e9edf5] border-b border-gray-200 py-5 px-6 sm:px-10">
         <div className="max-w-[1240px] mx-auto">
           <h1 className="text-xl font-black text-gray-900">Checkout</h1>
@@ -867,7 +815,6 @@ export default function CheckoutPage() {
         </div>
       </div>
 
-      {/* Main Two-Column Checkout Grid */}
       <div className="max-w-[1240px] mx-auto px-4 sm:px-8 pt-7">
         {cart.length === 0 ? (
           <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center">
@@ -883,9 +830,7 @@ export default function CheckoutPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-            {/* ================= LEFT COLUMN (7 COLS) ================= */}
             <div className="lg:col-span-7 space-y-6">
-              {/* 1. BILLING ADDRESS CARD */}
               <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-2xs">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-lg font-black text-gray-900">
@@ -902,7 +847,6 @@ export default function CheckoutPage() {
                   )}
                 </div>
 
-                {/* A. Compact View */}
                 {!isEditingAddress && selectedAddress ? (
                   <div className="text-xs text-gray-600 leading-relaxed">
                     <p className="font-bold text-gray-900 text-sm">
@@ -921,7 +865,6 @@ export default function CheckoutPage() {
                     </p>
                   </div>
                 ) : (
-                  /* B. Saved Address Cards + Add/Edit Form */
                   <div className="space-y-5">
                     {addresses.length > 0 && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -981,7 +924,6 @@ export default function CheckoutPage() {
                       </div>
                     )}
 
-                    {/* Address Form */}
                     <form
                       onSubmit={handleSaveAddress}
                       className="border border-gray-200 rounded-xl p-5 space-y-4 bg-white"
@@ -1055,24 +997,6 @@ export default function CheckoutPage() {
                           value={formData.email}
                           onChange={(e) =>
                             setFormData({ ...formData, email: e.target.value })
-                          }
-                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#24007a]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                          GST
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="ENTER GST NUMBER (OPTIONAL)"
-                          value={formData.gst}
-                          onChange={(e) =>
-                            setFormData({
-                              ...formData,
-                              gst: e.target.value.toUpperCase(),
-                            })
                           }
                           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#24007a]"
                         />
@@ -1220,7 +1144,6 @@ export default function CheckoutPage() {
                 )}
               </div>
 
-              {/* 2. SHIPPING METHODS CARD */}
               {selectedAddress && !isEditingAddress && (
                 <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-2xs">
                   <h2 className="text-lg font-black text-gray-900 mb-4">
@@ -1263,7 +1186,9 @@ export default function CheckoutPage() {
                           </div>
 
                           <span className="text-xs font-black text-green-600">
-                            ₹{method.price.toFixed(2)}
+                            {method.id === "standard" && cartSubtotal >= SHIPPING.freeAbove
+                              ? "FREE"
+                              : `₹${method.price.toFixed(2)}`}
                           </span>
                         </label>
                       );
@@ -1272,18 +1197,20 @@ export default function CheckoutPage() {
                 </div>
               )}
 
-              {/* 3. PAYMENT PLAN OPTION (100% FULL OR 25% ADVANCE + 75% ON DELIVERY) */}
               {selectedAddress && !isEditingAddress && (
                 <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-2xs">
                   <h2 className="text-lg font-black text-gray-900 mb-1">
                     Payment Schedule
                   </h2>
                   <p className="text-xs text-gray-500 mb-4">
-                    Choose whether to pay the full amount now or pay 25% advance to confirm your order and 75% on delivery.
+                    Choose whether to pay the full amount now or pay {advancePct}%
+                    advance to confirm your order and {balancePct}% on delivery.
+                    {hasCustomItems
+                      ? " Custom PCB / 3D printing orders need a 50% advance."
+                      : ""}
                   </p>
 
                   <div className="space-y-3">
-                    {/* Option 1: Pay Full Amount (100%) */}
                     <label
                       onClick={() => setPaymentPlan("full")}
                       className={`flex items-center justify-between p-4 border rounded-xl cursor-pointer transition ${
@@ -1315,11 +1242,13 @@ export default function CheckoutPage() {
                       </div>
 
                       <span className="text-xs font-black text-green-600 shrink-0">
-                        ₹{grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        ₹
+                        {grandTotal.toLocaleString("en-IN", {
+                          minimumFractionDigits: 2,
+                        })}
                       </span>
                     </label>
 
-                    {/* Option 2: Pay 25% Advance + 75% on Delivery */}
                     <label
                       onClick={() => setPaymentPlan("partial_25")}
                       className={`flex items-center justify-between p-4 border rounded-xl cursor-pointer transition ${
@@ -1343,22 +1272,26 @@ export default function CheckoutPage() {
                         <div>
                           <div className="flex items-center gap-2">
                             <p className="text-xs font-bold text-gray-900">
-                              Pay 25% Advance Now + 75% on Delivery
+                              Pay {advancePct}% Advance Now + {balancePct}% on Delivery
                             </p>
                             <span className="bg-orange-100 text-[#ff6600] text-[9px] font-black px-2 py-0.5 rounded uppercase">
                               Partial COD
                             </span>
                           </div>
                           <p className="text-[11px] text-gray-500 mt-0.5">
-                            Pay ₹{advanceAmount.toFixed(2)} online now to confirm order & ₹
-                            {(grandTotal - advanceAmount).toFixed(2)} upon delivery
+                            Pay ₹{advanceAmount.toFixed(2)} online now to confirm
+                            order & ₹{(grandTotal - advanceAmount).toFixed(2)}{" "}
+                            upon delivery
                           </p>
                         </div>
                       </div>
 
                       <div className="text-right shrink-0">
                         <span className="block text-xs font-black text-[#24007a]">
-                          ₹{advanceAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          ₹
+                          {advanceAmount.toLocaleString("en-IN", {
+                            minimumFractionDigits: 2,
+                          })}
                         </span>
                         <span className="block text-[10px] text-gray-400">
                           Due now
@@ -1369,7 +1302,6 @@ export default function CheckoutPage() {
                 </div>
               )}
 
-              {/* 4. PAY USING CARD (OFFICIAL RAZORPAY) */}
               {selectedAddress && !isEditingAddress && (
                 <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-2xs">
                   <div className="flex items-center justify-between mb-3">
@@ -1386,17 +1318,16 @@ export default function CheckoutPage() {
                       <CreditCard className="w-4 h-4" />
                     </div>
                     <span className="text-xs font-bold text-gray-900">
-                      UPI | Credit | Debit Card | NetBanking | Wallets | EMI | Amazon Pay
+                      UPI | Credit | Debit Card | NetBanking | Wallets | EMI |
+                      Amazon Pay
                     </span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* ================= RIGHT COLUMN: CART & BILLING SUMMARY (5 COLS) ================= */}
             <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
               <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-2xs">
-                {/* Collapsible Cart Summary Header */}
                 <button
                   type="button"
                   onClick={() => setSummaryOpen(!summaryOpen)}
@@ -1413,7 +1344,6 @@ export default function CheckoutPage() {
                   )}
                 </button>
 
-                {/* Cart Items Preview */}
                 {summaryOpen && (
                   <div className="divide-y divide-gray-100 max-h-56 overflow-y-auto my-2 pr-1">
                     {cart.map((item) => (
@@ -1444,7 +1374,6 @@ export default function CheckoutPage() {
                   </div>
                 )}
 
-                {/* Billing Summary Breakdown */}
                 <div className="pt-3">
                   <h3 className="text-sm font-black text-gray-900 mb-3">
                     Billing Summary
@@ -1469,7 +1398,7 @@ export default function CheckoutPage() {
                     </div>
 
                     <div className="flex justify-between text-gray-600 pt-2 border-t border-gray-100">
-                      <span>Total with GST</span>
+                      <span>Order Total</span>
                       <div>
                         <span className="font-bold text-gray-900">
                           ₹
@@ -1478,7 +1407,7 @@ export default function CheckoutPage() {
                           })}
                         </span>{" "}
                         <span className="text-[10px] text-gray-400">
-                          (Incl. GST)
+                          (all taxes included)
                         </span>
                       </div>
                     </div>
@@ -1487,7 +1416,7 @@ export default function CheckoutPage() {
                       <>
                         <div className="flex justify-between items-center pt-2 border-t border-gray-100">
                           <span className="text-sm font-black text-green-600">
-                            Payable Now (25% Advance)
+                            Payable Now ({advancePct}% Advance)
                           </span>
                           <span className="text-base font-black text-green-600">
                             ₹
@@ -1497,7 +1426,7 @@ export default function CheckoutPage() {
                           </span>
                         </div>
                         <div className="flex justify-between items-center text-amber-700 bg-amber-50 px-3 py-2 rounded-lg border border-amber-200 font-bold">
-                          <span>Remaining on Delivery (75% COD)</span>
+                          <span>Remaining on Delivery ({balancePct}% COD)</span>
                           <span>
                             ₹
                             {balanceDueOnDelivery.toLocaleString("en-IN", {
@@ -1521,7 +1450,6 @@ export default function CheckoutPage() {
                     )}
                   </div>
 
-                  {/* Points Earned Pill */}
                   <div className="mt-4 bg-[#24007a] rounded-xl p-1.5 flex items-center justify-between">
                     <span className="text-white text-xs font-bold pl-3">
                       Points Earned
@@ -1531,7 +1459,6 @@ export default function CheckoutPage() {
                     </span>
                   </div>
 
-                  {/* Checkboxes */}
                   <div className="mt-4 space-y-2.5 text-[11px] text-gray-600">
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input
@@ -1541,10 +1468,22 @@ export default function CheckoutPage() {
                         className="mt-0.5 accent-[#24007a]"
                       />
                       <span>
-                        I have read and agree to the website{" "}
-                        <span className="text-[#ff6600] font-semibold">
-                          Terms of Conditions
-                        </span>
+                        I agree to the{" "}
+                        <Link href="/terms-of-service" target="_blank" className="text-[#ff6600] font-semibold hover:underline">
+                          Terms of Service
+                        </Link>
+                        ,{" "}
+                        <Link href="/shipping-policy" target="_blank" className="text-[#ff6600] font-semibold hover:underline">
+                          Shipping Policy
+                        </Link>
+                        ,{" "}
+                        <Link href="/cancellation-refund-policy" target="_blank" className="text-[#ff6600] font-semibold hover:underline">
+                          Cancellation &amp; Refund Policy
+                        </Link>{" "}
+                        and{" "}
+                        <Link href="/privacy-policy" target="_blank" className="text-[#ff6600] font-semibold hover:underline">
+                          Privacy Policy
+                        </Link>
                         <span className="text-red-500">*</span>
                       </span>
                     </label>
@@ -1562,17 +1501,15 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              {/* GST Notice Box */}
               <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 flex items-start gap-2.5 text-[11px] text-gray-700">
                 <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <p>
-                  Please ensure your GST number and billing details are correct.
-                  GST and other invoice details cannot be changed once the order
-                  is placed.
+                  Please check your name, phone number and delivery address
+                  carefully. Details cannot be changed once the order is
+                  placed, so contact support quickly if you notice a mistake.
                 </p>
               </div>
 
-              {/* Place Order Button */}
               <button
                 type="button"
                 disabled={isProcessing || !selectedAddress || isEditingAddress}
@@ -1584,7 +1521,7 @@ export default function CheckoutPage() {
                   : paymentPlan === "partial_25"
                   ? `Pay ₹${payableNow.toLocaleString("en-IN", {
                       minimumFractionDigits: 2,
-                    })} (25%) & Confirm Order`
+                    })} (${advancePct}%) & Confirm Order`
                   : `Pay ₹${grandTotal.toLocaleString("en-IN", {
                       minimumFractionDigits: 2,
                     })} & Place Order`}

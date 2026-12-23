@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import {
   Search,
   ShoppingCart,
@@ -19,9 +19,28 @@ import {
 import { useShop } from "@/context/ShopContext";
 import { searchCatalogProducts } from "@/lib/searchProducts";
 import type { ProductItem } from "@/lib/supabase";
+import SocialIcons from "@/components/SocialIcons";
+import { BUSINESS } from "@/lib/site";
+
+const MAIN_LINKS = [
+  { label: "Home", href: "/" },
+  { label: "Shop", href: "/shop" },
+  { label: "Forum", href: "/forum" },
+  { label: "Bulk Enquiry", href: "/bulk-enquiry" },
+  { label: "New Arrivals", href: "/new-arrivals" },
+  { label: "Blogs", href: "/blogs" },
+];
+
+// Highlights the menu item for the page you are on (product pages count as Shop)
+function isActiveLink(pathname: string, href: string) {
+  if (href === "/") return pathname === "/";
+  if (href === "/shop") return pathname.startsWith("/shop") || pathname.startsWith("/product");
+  return pathname.startsWith(href);
+}
 
 export default function Navbar() {
   const router = useRouter();
+  const pathname = usePathname();
   const { cart, cartSubtotal, addToCart, setIsCartOpen } = useShop();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -116,81 +135,11 @@ export default function Navbar() {
         <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Phone className="w-3.5 h-3.5 text-gray-700" />
-            <strong className="text-gray-900">1800 266 6123</strong>
+            <a href={`tel:+91${BUSINESS.phoneRaw}`} className="font-bold text-gray-900 hover:text-[#ff6600]">{BUSINESS.phone}</a>
             <span className="text-gray-500">Customer Support</span>
           </div>
 
-          <div className="hidden sm:flex items-center gap-3 text-gray-500 font-medium">
-            <a
-              href="https://www.facebook.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[#24007a] transition"
-            >
-              Facebook
-            </a>
-            <span className="text-gray-300">•</span>
-            <a
-              href="https://x.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[#24007a] transition"
-            >
-              X
-            </a>
-            <span className="text-gray-300">•</span>
-            <a
-              href="https://www.linkedin.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[#24007a] transition"
-            >
-              LinkedIn
-            </a>
-            <span className="text-gray-300">•</span>
-
-            {/* Working Instagram Link with Logo */}
-            <a
-              href="https://www.instagram.com/eletro.kart"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-gray-700 hover:text-[#E1306C] font-semibold transition"
-            >
-              <svg
-                className="w-3.5 h-3.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-                <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-              </svg>
-              <span>Instagram</span>
-            </a>
-
-            <span className="text-gray-300">•</span>
-
-            {/* Working YouTube Link with Logo */}
-            <a
-              href="https://www.youtube.com/@electrokart"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-gray-700 hover:text-[#FF0000] font-semibold transition"
-            >
-              <svg
-                className="w-4 h-4 text-[#FF0000]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
-                <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-              </svg>
-              <span>YouTube</span>
-            </a>
-          </div>
+          <SocialIcons className="hidden sm:flex" size="w-4 h-4" tone="text-gray-600" />
         </div>
       </div>
 
@@ -468,42 +417,23 @@ export default function Navbar() {
               )}
             </div>
 
-            <Link
-              href="/"
-              className="text-[#ff6600] border-b-2 border-[#ff6600] pb-1 whitespace-nowrap"
-            >
-              Home
-            </Link>
-            <Link href="/shop" className="hover:text-[#ff6600] whitespace-nowrap">
-              Shop
-            </Link>
-            <Link href="/forum" className="hover:text-[#ff6600] whitespace-nowrap">
-              Forum
-            </Link>
-            <Link
-              href="/bulk-enquiry"
-              className="hover:text-[#ff6600] whitespace-nowrap"
-            >
-              Bulk Enquiry
-            </Link>
-            <Link
-              href="/new-arrivals"
-              className="hover:text-[#ff6600] whitespace-nowrap"
-            >
-              New Arrivals
-            </Link>
-            <Link href="/blogs" className="hover:text-[#ff6600] whitespace-nowrap">
-              Blogs
-            </Link>
+            {MAIN_LINKS.map((link) => {
+              const active = isActiveLink(pathname, link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={
+                    active
+                      ? "text-[#ff6600] border-b-2 border-[#ff6600] pb-1 whitespace-nowrap"
+                      : "hover:text-[#ff6600] whitespace-nowrap"
+                  }
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
           </div>
-
-          <Link
-            href="/admin/products"
-            className="hidden lg:inline-flex items-center gap-1.5 text-gray-800 hover:text-[#ff6600] whitespace-nowrap"
-          >
-            <Package className="w-4 h-4" />
-            <span>Sell on ElectroKart</span>
-          </Link>
         </div>
       </nav>
     </header>
